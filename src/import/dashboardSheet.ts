@@ -21,7 +21,7 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
   ws.views = [{ showGridLines: false }]
   const R = (c: number) => `Gantt!$${colName(c)}$${G_FIRST}:$${colName(c)}$${lastRow}`
   const cb = R(2), w = R(H.W), pp = R(H.PP), ap = R(H.AP), fen = R(H.FEN), pf = R(H.PF), vr = R(H.VAR)
-  const widths = [10, 17, 11, 9, 15, 15, 15, 9, 9, 9, 9, 11, 18, 18, 27]
+  const widths = [10, 17, 11, 9, 15, 15, 15, 9, 9, 9, 9, 11, 18, 18, 20, 27]
   widths.forEach((x, i) => { ws.getColumn(i + 1).width = x })
   const N = widths.length
 
@@ -59,7 +59,7 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
   ws.getRow(6).height = 28
 
   // the culverts
-  const head = ['Culvert', 'Chainage', 'Cells', 'Length', 'Plan start', 'Plan finish', 'Forecast finish', 'Buffer (h)', 'Planned %', 'Actual %', 'Var (pts)', 'SAR level', 'Planned', 'Actual', 'Site layout']
+  const head = ['Culvert', 'Chainage', 'Cells', 'Length', 'Plan start', 'Plan finish', 'Forecast finish', 'Buffer (h)', 'Planned %', 'Actual %', 'Var (pts)', 'SAR level', 'Planned', 'Actual', 'Lines', 'Site layout']
   const HR = 8
   head.forEach((h, i) => { const c = ws.getCell(HR, i + 1); c.value = h; c.fill = solid(TEAL); c.font = font('#FFFFFF', 10, true); c.alignment = center; c.border = box })
   ws.getRow(HR).height = 24
@@ -87,20 +87,21 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
       [12, `IF(${wsum}=0,"",IF(${buf}<0,"RED",IF(Gantt!$C$4<=Project!$B$10,"GREEN",IF(${mx(fen, 'MAXIFS')}>${mx(pf, 'MAXIFS')}+0.1/24,"ORANGE",IF(OR(${buf}<2,${mx(vr, 'MAXIFS')}>0.1),"YELLOW","GREEN")))))`],
       [13, `IF(I${r}="","",I${r})`, '0%'],
       [14, `IF(J${r}="","",J${r})`, '0%'],
+      [15, `IF(Locations!$A$${k}="","",Locations!$F$${k})`],
     ]
     cells.forEach(([c, f, nf]) => {
       const x = ws.getCell(r, c)
       x.value = { formula: f }; x.fill = solid(zebra); x.border = box
       x.font = font(c === 1 ? TEAL : INK, c === 1 ? 11 : 10, c === 1 || c === 12 || c === 10)
-      x.alignment = { vertical: 'middle', horizontal: c === 2 ? 'left' : 'center', indent: c === 2 ? 1 : 0 }
+      x.alignment = { vertical: 'middle', horizontal: c === 2 ? 'left' : 'center', indent: c === 2 ? 1 : 0, wrapText: c === 15 }
       if (nf) x.numFmt = nf
     })
     ws.getRow(r).height = 116
     const card = cards?.[i]
-    ws.getCell(r, 15).fill = solid(zebra); ws.getCell(r, 15).border = box
+    ws.getCell(r, 16).fill = solid(zebra); ws.getCell(r, 16).border = box
     if (card) {
       const id = wb.addImage({ buffer: card.data as unknown as ExcelJS.Buffer, extension: 'png' })
-      ws.addImage(id, { tl: { col: 14.05, row: r - 1 + 0.07 }, ext: { width: 172, height: Math.round((172 * card.height) / card.width) } })
+      ws.addImage(id, { tl: { col: 15.05, row: r - 1 + 0.07 }, ext: { width: 172, height: Math.round((172 * card.height) / card.width) } })
     }
   }
   const lastCulvert = first + n - 1
