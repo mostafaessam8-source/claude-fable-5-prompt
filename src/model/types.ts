@@ -13,6 +13,8 @@ export interface ShutdownInfo {
   manager?: string
   /** When the last status update was logged (floating wall clock). */
   lastUpdate?: Date
+  /** Draw the track movement plan (TSO / CRCC equipment, four phases) above the dashboard table of the SAR tracker workbook. */
+  trackPlan?: boolean
   /** The SAR document control block (header / footer of the report pages and the forms); blanks use the protocol's own values. */
   doc?: { fn?: string; dept?: string; title?: string; docNo?: string; rev?: string; effective?: string }
 }
