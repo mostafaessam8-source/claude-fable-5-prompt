@@ -32,6 +32,8 @@ Code: `sar-cost-dashboard/assets/js/design.js` (`SARDesign`).
 - **X:** superseded / cancelled / descoped. Not counted.
 
 How mixed wording is read:
+- A status that starts with a review code ("C - Rejected", "D - Submission Incomplete", "Code B - …") takes that code,
+  whatever words follow (ACC exports write "C - Rejected" for Code C).
 - A status that names several disciplines takes the worst part.
 - A generic status ("Approved", "Submitted to SAR", blank) takes a code written in the remarks.
 

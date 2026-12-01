@@ -28,6 +28,9 @@
     t = String(t || "").replace(/\s+/g, " ").trim().toLowerCase();
     if (!t || t === "-" || t === "—") return null;
     if (/supers[e]+d|cancel|descop|void|withdrawn by sar|not required/.test(t)) return "X";
+    // a leading review code wins over the words after it: ACC writes "C - Rejected" for Code C, not D
+    var lead = /^(?:code\s*-?\s*)?([a-d])\s*[-–:]\s/.exec(t);
+    if (lead) return lead[1].toUpperCase();
     if (/code\s*-?\s*d\b|^d\b|reject|not approved/.test(t)) return "D";
     if (/code\s*-?\s*c\b|^c\b|revise|resubmi|crs\s*rec|returned|comments? received/.test(t)) return "C";
     if (/under\s*(sar\s*)?review|^ur\b|submitted|pending|in review|awaiting/.test(t)) return "UR";
