@@ -5,7 +5,30 @@
 export type Rel = 'FS' | 'SS' | 'FF' | 'SF'
 export type HoursOrDays = 'hours' | 'days'
 
+/** Shutdown details of the whole project (SAR protocol NSR-SWP-01-PM-MD). */
+export interface ShutdownInfo {
+  /** Shutdown Ref (the shutdown's reference). */
+  ref?: string
+  /** Contractor Responsible Manager (the shutdown manager). */
+  manager?: string
+  /** When the last status update was logged (floating wall clock). */
+  lastUpdate?: Date
+  /** The SAR document control block (header / footer of the report pages and the forms); blanks use the protocol's own values. */
+  doc?: { fn?: string; dept?: string; title?: string; docNo?: string; rev?: string; effective?: string }
+}
+
+/** What the contractor writes on the protocol forms (Appendix B, C, D); the rest of each form is filled from the tracker. */
+export interface ProtocolData {
+  /** Delay Notification, by "location:activity". */
+  notices?: Record<string, { impact?: string; recovery?: string; resources?: string; sarSupport?: string }>
+  /** Recovery Plan, by location index. */
+  plans?: Record<string, { criticalPath?: string; measures?: string; resources?: string; sarSupport?: string }>
+  /** Shutdown Status Update (the whole project). */
+  status?: { recovery?: string; sarSupport?: string; operational?: string }
+}
+
 export interface Settings {
+  shutdown?: ShutdownInfo
   projectName: string
   reportTitle: string
   subtitle: string
@@ -62,6 +85,14 @@ export interface ActivityInput {
   pct: number | null
   remarks: string
   /** Height (px) of this activity's row on the report page, when dragged; absent = automatic. */
+  /** Shutdown details (SAR protocol): crew / team, equipment, manpower, hold point (inspection), whether SAR attends it. */
+  crew?: string
+  equipment?: string
+  manpower?: number | null
+  holdPoint?: string
+  sarAttend?: boolean
+  /** Why it is late (a Delay Cause from the list), for the delay notification. */
+  delayCause?: string
   rowH?: number
   /** Height (px) of this activity's row in the Activities tab, when dragged. */
   edH?: number
@@ -78,6 +109,7 @@ export interface Project {
   locationCount: number
   activityRowsPerLocation: number
   locations: LocationInput[]
+  protocol?: ProtocolData
   /** Non-fatal things worth showing the user (§10). */
   warnings: string[]
   /** Which kind of workbook this came from; a CRP2 sheet has no predecessor links, so Claude reviews them. */

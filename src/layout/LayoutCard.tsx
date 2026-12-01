@@ -1,5 +1,5 @@
 import { C } from '../report/brand'
-import { unit, type SiteLayout } from './parse'
+import { trackLines, unit, type SiteLayout } from './parse'
 
 /** Schematic of one location (brief §5): fence, north arrow, track, work zone, cells, flow. */
 export function LayoutCard({ layout }: { layout: SiteLayout }) {
@@ -10,6 +10,10 @@ export function LayoutCard({ layout }: { layout: SiteLayout }) {
   const cellW = n ? (zoneW - 12 - gap * (n - 1)) / n : 0
   const title = [layout.code, layout.chainage].filter(Boolean).join('  -  ')
   const pipe = layout.kind === 'pipe'
+  const tracks = trackLines(layout.lines)
+  const bandH = tracks.length === 1 ? 32 : tracks.length === 2 ? 22 : 16
+  const bandGap = tracks.length === 1 ? 0 : tracks.length === 2 ? 4 : 3
+  const trackTop = 94 - (tracks.length * bandH + (tracks.length - 1) * bandGap) / 2
   const left = layout.cells != null ? `${layout.cells} ${unit(layout.kind, layout.cells)}`.toUpperCase() : `${pipe ? 'PIPES' : 'CELLS'}: -`
   const lenText = layout.length ? `  ·  L ${layout.length}`.toUpperCase() : ''
   const right = [layout.otmp, layout.station].filter(Boolean).join(' – ')
@@ -19,6 +23,7 @@ export function LayoutCard({ layout }: { layout: SiteLayout }) {
       <rect width={W} height={H} fill={C.tint1} stroke={C.grey} />
       <rect width={W} height={TITLE} fill={C.blue} />
       <text x={8} y={15} fill="#fff" fontSize={11} fontWeight={700}>{title}</text>
+      {layout.lines && <text x={W - 8} y={15} fill="#fff" fontSize={9} fontWeight={700} textAnchor="end">{tracks.length} {tracks.length === 1 ? 'LINE' : 'LINES'}</text>}
 
       {/* fence lines */}
       <line x1={6} x2={W - 6} y1={TITLE + 8} y2={TITLE + 8} stroke={C.slate} strokeWidth={1} strokeDasharray="5 3" />
@@ -30,13 +35,21 @@ export function LayoutCard({ layout }: { layout: SiteLayout }) {
         <text y={14} textAnchor="middle" fontSize={8} fontWeight={700} fill={C.black}>N</text>
       </g>
 
-      {/* ballasted track band with two rails */}
-      <rect x={0} y={78} width={W} height={32} fill={C.grey} />
-      <line x1={0} x2={W} y1={86} y2={86} stroke={C.black} strokeWidth={2} />
-      <line x1={0} x2={W} y1={102} y2={102} stroke={C.black} strokeWidth={2} />
-      {Array.from({ length: 22 }, (_, i) => (
-        <line key={i} x1={5 + i * 10} x2={5 + i * 10} y1={84} y2={104} stroke={C.slate} strokeWidth={1} />
-      ))}
+      {/* ballasted track bands (one per railway line over the culvert), each with two rails and its line label */}
+      {tracks.map((name, k) => {
+        const y0 = trackTop + k * (bandH + bandGap)
+        return (
+          <g key={k}>
+            <rect x={0} y={y0} width={W} height={bandH} fill={C.grey} />
+            <line x1={0} x2={W} y1={y0 + bandH * 0.25} y2={y0 + bandH * 0.25} stroke={C.black} strokeWidth={bandH > 20 ? 2 : 1.5} />
+            <line x1={0} x2={W} y1={y0 + bandH * 0.75} y2={y0 + bandH * 0.75} stroke={C.black} strokeWidth={bandH > 20 ? 2 : 1.5} />
+            {Array.from({ length: 22 }, (_, i) => (
+              <line key={i} x1={5 + i * 10} x2={5 + i * 10} y1={y0 + bandH * 0.2} y2={y0 + bandH * 0.8} stroke={C.slate} strokeWidth={1} />
+            ))}
+            {name && <text x={3} y={y0 + bandH / 2 + 2.5} fontSize={6.5} fontWeight={700} fill={C.black} stroke={C.grey} strokeWidth={2} paintOrder="stroke">{name}</text>}
+          </g>
+        )
+      })}
 
       {/* red dashed work / excavation zone */}
       <rect x={zoneX} y={zoneY} width={zoneW} height={zoneH} fill="none" stroke={C.red} strokeWidth={1.5} strokeDasharray="6 3" />

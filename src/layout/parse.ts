@@ -82,3 +82,9 @@ export function pageTitle(project: string, l: SiteLayout | undefined, fallback: 
   if (l?.otmp) bits.push(`${l.otmp} OTMP${l.station ? ' / ' + l.station : ''}`)
   return bits.join(sep)
 }
+
+/** The railway lines that run over the culvert: "Main Line 1 & Main Line 3" → ["LINE 1", "LINE 3"] (at least one, at most four). */
+export function trackLines(lines: string): string[] {
+  const parts = lines.split(/\s*(?:&|\+|,|\/|\band\b)\s*/i).map((x) => x.replace(/^main\s+/i, '').trim().toUpperCase()).filter(Boolean)
+  return (parts.length ? parts : ['']).slice(0, 4)
+}
