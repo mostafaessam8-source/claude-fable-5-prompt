@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ar" dir="ltr">
 <head>
-<!-- P6 Web – Schedule Studio v2.9.0 (c91d1c6) – offline single-file build -->
+<!-- P6 Web – Schedule Studio v2.9.1 (0003b25) – offline single-file build -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>P6 Web – Schedule Studio</title>
@@ -640,7 +640,7 @@ body.arr-mode .arr-brk{height:16px;border-top:2px dashed #e67e22;position:relati
 .ra-split{display:flex;flex:1;min-height:0;direction:ltr;background:#fff}.ra-left{display:flex;flex-direction:column;min-width:280px;overflow:hidden}.ra-right{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 .ra-gut{width:5px;cursor:col-resize;background:#bdbdbd;flex:none}.ra-lh,.ra-rh{overflow:hidden;flex:none;background:linear-gradient(#f4f4f4,#d6d6d6);border-bottom:1px solid #8a8a8a;height:44px}
 .ra-lh .ra-hr{display:flex}.ra-hc{display:block;flex:none;box-sizing:border-box;border-inline-end:1px solid #9a9a9a;font-weight:600;font-size:12px;overflow:hidden;white-space:nowrap;position:relative;padding:0 5px;color:#222}
-.ra-lh .ra-hc{height:44px;line-height:44px;text-align:left}.ra-rh .ra-hc{text-align:center;height:22px;line-height:22px}.ra-ht,.ra-hb{display:flex;height:22px}.ra-ht{border-bottom:1px solid #9a9a9a}.ra-hc.dd{background:#cfe3ff}.ra-hc.ra-tot{background:#e9e9e9}
+.ra-lh .ra-hc{height:44px;line-height:44px;text-align:left}.ra-rh .ra-hc{text-align:center;height:22px;line-height:22px}.ra-ht,.ra-hb{display:flex;height:22px}.ra-ht{border-bottom:1px solid #9a9a9a}.ra-hc.ra-now{background:#cfe3ff}.ra-hc.ra-tot{background:#e9e9e9}
 .ra-rz{position:absolute;right:0;top:0;bottom:0;width:6px;cursor:col-resize}.ra-lb,.ra-rb{flex:1;overflow:auto;position:relative;min-height:0}#ra_ls,#ra_rs{position:relative}
 .ra-r{position:absolute;left:0;height:24px;display:flex;align-items:center;border-bottom:1px solid #e2e2e2;white-space:nowrap;font-size:12px;color:#000;box-sizing:border-box}.ra-c{flex:none;overflow:hidden;text-overflow:ellipsis;padding:0 5px;box-sizing:border-box;border-inline-end:1px solid #efefef;line-height:22px}
 .ra-b{font-weight:700;color:#000}.ra-r.shr{font-size:11px}.ra-r.sel{background:#316ac5!important;color:#fff!important}.ra-r.sel .ra-c{border-color:#5f8fe0}.ra-grand{background:#d9d9d9;font-weight:700}
@@ -682,6 +682,12 @@ body.arr-mode .arr-brk{height:16px;border-top:2px dashed #e67e22;position:relati
 .usx-mid{display:flex;flex-direction:column;justify-content:center;gap:8px}.usx-mid button{width:34px;height:30px;border:1px solid #888;background:linear-gradient(#fafafa,#ddd);cursor:pointer}
 .usx-g1{background:#c8f5c8;padding:3px 6px;cursor:pointer;font-weight:600}.usx-g2{background:#c9f5f5;padding:3px 6px 3px 22px;cursor:pointer}.usx-g3{padding:3px 6px 3px 40px;cursor:pointer;border-bottom:1px solid #f2f2f2}.usx-g3.on{background:#0a64c8;color:#fff}.usx-g3.used:not(.on){color:#999}.usx-pm{display:inline-block;width:12px;margin-inline-end:6px;border:1px solid #777;background:#fff;color:#000;text-align:center;line-height:10px;font-size:10px}
 .usx-tools select{min-width:90px;padding-inline:4px}
+
+/* row ruler + grid lines (Resource Assignments, usage spreadsheet, WBS) */
+.ra-ruler{position:absolute;left:0;right:0;height:24px;display:none;pointer-events:none;z-index:6;border-top:1px solid #0a64c8;border-bottom:1px solid #0a64c8;background:rgba(10,100,200,.10);box-sizing:border-box}
+#ra_rs .ra-c{border-inline-end:1px solid #dcdcdc}#ra_rs .ra-r{border-bottom:1px solid #cfcfcf}#ra_ls .ra-r{border-bottom:1px solid #cfcfcf}
+.usx-r:hover .usx-c,.usx-r:hover .usx-l{box-shadow:inset 0 1px 0 #0a64c8,inset 0 -1px 0 #0a64c8}.usx-r:hover{filter:brightness(.96)}
+.wbw-r.rl,.wbw-rr.rl{box-shadow:inset 0 1px 0 #0a64c8,inset 0 -1px 0 #0a64c8}
 
 </style>
 </head>
@@ -1240,7 +1246,7 @@ body.arr-mode .arr-brk{height:16px;border-top:2px dashed #e67e22;position:relati
 (function (g) {
   'use strict';
   const P6 = g.P6;
-  P6.VERSION = '2.9.0'; P6.BUILD_DATE = '2026-11-24'; P6.COMMIT = 'c91d1c6'; P6.OFFLINE = true;
+  P6.VERSION = '2.9.1'; P6.BUILD_DATE = '2026-11-24'; P6.COMMIT = '0003b25'; P6.OFFLINE = true;
   P6.versionName = () => 'P6 Web – Schedule Studio v' + P6.VERSION + (P6.COMMIT && P6.COMMIT !== 'dev' ? ' (' + P6.COMMIT + ')' : '') + (P6.OFFLINE ? ' · Offline' : '');
   P6.offlineFile = () => 'P6-Web-v' + P6.VERSION + '-offline.html';
   document.title = P6.versionName();
@@ -10381,7 +10387,7 @@ function doPost(e) {
     // right header: two tiers
     const tops = []; P.per.forEach((q, i) => { const last = tops[tops.length - 1]; if (last && last.t === q.top) last.n++; else tops.push({ t: q.top, n: 1, i }); });
     const dayCol = P.per.findIndex((q) => dd >= q.s && dd < q.e);
-    rh.innerHTML = `<div class="ra-hr" style="width:${P.per.length * cw + 90}px"><div class="ra-ht"><div class="ra-hc ra-tot" style="width:90px">${esc(B('Total', 'الإجمالي'))}</div>${tops.map((x) => `<div class="ra-hc" style="width:${x.n * cw}px">${esc(x.t)}</div>`).join('')}</div><div class="ra-hb"><div class="ra-hc ra-tot" style="width:90px" title="${esc(B(M[1], M[2]))}">${esc(M[3] === 'c' ? B('Cost', 'تكلفة') : B('Units', 'وحدات'))}</div>${P.per.map((q, i) => `<div class="ra-hc${i === dayCol ? ' dd' : ''}" style="width:${cw}px">${esc(q.bot)}</div>`).join('')}</div></div>`;
+    rh.innerHTML = `<div class="ra-hr" style="width:${P.per.length * cw + 90}px"><div class="ra-ht"><div class="ra-hc ra-tot" style="width:90px">${esc(B('Total', 'الإجمالي'))}</div>${tops.map((x) => `<div class="ra-hc" style="width:${x.n * cw}px">${esc(x.t)}</div>`).join('')}</div><div class="ra-hb"><div class="ra-hc ra-tot" style="width:90px" title="${esc(B(M[1], M[2]))}">${esc(M[3] === 'c' ? B('Cost', 'تكلفة') : B('Units', 'وحدات'))}</div>${P.per.map((q, i) => `<div class="ra-hc${i === dayCol ? ' ra-now' : ''}" style="width:${cw}px">${esc(q.bot)}</div>`).join('')}</div></div>`;
     // sizes
     const H = flat.length * RH; ls.style.height = rs.style.height = H + 'px'; ls.style.width = lw + 'px'; rs.style.width = P.per.length * cw + 90 + 'px';
     // first aggregated column (for band label span)
@@ -10412,6 +10418,11 @@ function doPost(e) {
       const sx = rb.scrollLeft, wv = rb.clientWidth || 600, c0 = Math.max(0, Math.floor(sx / cw) - 3), c1 = Math.min(P.per.length, Math.ceil((sx + wv) / cw) + 3);
       let h2 = ''; for (let i = i0; i < i1; i++) h2 += rowR(flat[i], i, c0, c1); rs.innerHTML = h2;
     }
+    // row ruler: a guide line that follows the mouse across both panes (grid + time-phased spreadsheet)
+    const rulerL = document.createElement('div'), rulerR = document.createElement('div'); rulerL.className = rulerR.className = 'ra-ruler'; lb.appendChild(rulerL); rb.appendChild(rulerR);
+    const moveRuler = (ev, host) => { const bb = host.getBoundingClientRect(), y = ev.clientY - bb.top + host.scrollTop; const i = Math.floor(y / RH); if (i < 0 || i >= flat.length) { rulerL.style.display = rulerR.style.display = 'none'; return; } rulerL.style.display = rulerR.style.display = 'block'; rulerL.style.top = rulerR.style.top = i * RH + 'px'; };
+    lb.addEventListener('mousemove', (ev) => moveRuler(ev, lb)); rb.addEventListener('mousemove', (ev) => moveRuler(ev, rb));
+    lb.addEventListener('mouseleave', () => { rulerL.style.display = rulerR.style.display = 'none'; }); rb.addEventListener('mouseleave', () => { rulerL.style.display = rulerR.style.display = 'none'; });
     paint();
     lb.scrollTop = rb.scrollTop = ST.sy || 0; lb.scrollLeft = ST.sxl || 0; rb.scrollLeft = ST.sxr || 0;
     let busy = false;
@@ -10855,6 +10866,8 @@ function doPost(e) {
     };
     const paint = () => { el.querySelectorAll('.wbw-r,.wbw-rr').forEach((n) => { const id = +n.dataset.id; n.classList.toggle('sel', ui.sel.has(id)); n.classList.toggle('cur', ui.cur === id); }); };
     const ensureVis = (id) => { const i = rows.findIndex((r) => r.w.id === id); if (i < 0) return; const y = i * RH, v = RP.style.display === 'none' ? L : RP; if (y < v.scrollTop) v.scrollTop = y; else if (y + RH > v.scrollTop + v.clientHeight - HH - 16) v.scrollTop = y + RH - v.clientHeight + HH + 16; };
+    const rule = (e) => { const r = e.target.closest('.wbw-r,.wbw-rr'); el.querySelectorAll('.rl').forEach((n) => n.classList.remove('rl')); if (r) el.querySelectorAll(`[data-id="${r.dataset.id}"]`).forEach((n) => n.classList.add('rl')); };
+    LS.onmousemove = rule; RS.onmousemove = rule; LS.onmouseleave = RS.onmouseleave = () => el.querySelectorAll('.rl').forEach((n) => n.classList.remove('rl'));
     LS.onmousedown = (e) => { const tg = e.target.closest('[data-tog]'); if (tg) return; const r = e.target.closest('.wbw-r'); if (r && !(e.target.closest('.wbw-in'))) { if (e.button === 2 && ui.sel.has(+r.dataset.id)) return; select(+r.dataset.id, e); L.focus(); } };
     RS.onmousedown = (e) => { const r = e.target.closest('.wbw-rr'); if (r) { select(+r.dataset.id, e); L.focus(); } };
     LS.onclick = (e) => { const tg = e.target.closest('[data-tog]'); if (!tg) return; const id = +tg.dataset.tog, cs = colSet(); if (cs.has(id)) cs.delete(id); else cs.add(id); App.renderWin(); };

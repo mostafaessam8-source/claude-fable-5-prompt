@@ -324,6 +324,8 @@
     };
     const paint = () => { el.querySelectorAll('.wbw-r,.wbw-rr').forEach((n) => { const id = +n.dataset.id; n.classList.toggle('sel', ui.sel.has(id)); n.classList.toggle('cur', ui.cur === id); }); };
     const ensureVis = (id) => { const i = rows.findIndex((r) => r.w.id === id); if (i < 0) return; const y = i * RH, v = RP.style.display === 'none' ? L : RP; if (y < v.scrollTop) v.scrollTop = y; else if (y + RH > v.scrollTop + v.clientHeight - HH - 16) v.scrollTop = y + RH - v.clientHeight + HH + 16; };
+    const rule = (e) => { const r = e.target.closest('.wbw-r,.wbw-rr'); el.querySelectorAll('.rl').forEach((n) => n.classList.remove('rl')); if (r) el.querySelectorAll(`[data-id="${r.dataset.id}"]`).forEach((n) => n.classList.add('rl')); };
+    LS.onmousemove = rule; RS.onmousemove = rule; LS.onmouseleave = RS.onmouseleave = () => el.querySelectorAll('.rl').forEach((n) => n.classList.remove('rl'));
     LS.onmousedown = (e) => { const tg = e.target.closest('[data-tog]'); if (tg) return; const r = e.target.closest('.wbw-r'); if (r && !(e.target.closest('.wbw-in'))) { if (e.button === 2 && ui.sel.has(+r.dataset.id)) return; select(+r.dataset.id, e); L.focus(); } };
     RS.onmousedown = (e) => { const r = e.target.closest('.wbw-rr'); if (r) { select(+r.dataset.id, e); L.focus(); } };
     LS.onclick = (e) => { const tg = e.target.closest('[data-tog]'); if (!tg) return; const id = +tg.dataset.tog, cs = colSet(); if (cs.has(id)) cs.delete(id); else cs.add(id); App.renderWin(); };
