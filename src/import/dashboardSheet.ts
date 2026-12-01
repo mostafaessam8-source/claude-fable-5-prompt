@@ -22,7 +22,7 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
   ws.views = [{ showGridLines: false }]
   const R = (c: number) => `Gantt!$${colName(c)}$${G_FIRST}:$${colName(c)}$${lastRow}`
   const cb = R(2), w = R(H.W), pp = R(H.PP), ap = R(H.AP), fen = R(H.FEN), pf = R(H.PF), vr = R(H.VAR)
-  const widths = [10, 17, 11, 9, 15, 15, 15, 10, 10, 10, 12, 20, 27]
+  const widths = [10, 17, 20, 11, 9, 15, 15, 15, 10, 10, 10, 12, 27]
   widths.forEach((x, i) => { ws.getColumn(i + 1).width = x })
   const N = widths.length
 
@@ -78,7 +78,7 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
     HR = 15
     ws.getRow(HR - 1).height = 8
   }
-  const head = ['Culvert', 'Chainage', 'Cells', 'Length', 'Plan start', 'Plan finish', 'Forecast finish', 'Planned %', 'Actual %', 'Var (pts)', 'SAR level', 'Lines', 'Site layout']
+  const head = ['Culvert', 'Chainage', 'Lines', 'Cells', 'Length', 'Plan start', 'Plan finish', 'Forecast finish', 'Planned %', 'Actual %', 'Var (pts)', 'SAR level', 'Site layout']
   head.forEach((h, i) => { const c = ws.getCell(HR, i + 1); c.value = h; c.fill = solid(TEAL); c.font = font('#FFFFFF', 10, true); c.alignment = center; c.border = box })
   ws.getRow(HR).height = 24
   const first = HR + 1
@@ -93,22 +93,22 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
     const cells: [number, string, string?][] = [
       [1, `IF(Locations!$A$${k}="","",Locations!$A$${k})`],
       [2, `IF(Locations!$A$${k}="","",IF(LEFT(TRIM(Locations!$B$${k}),2)="KM","TK"&MID(TRIM(Locations!$B$${k}),3,99),Locations!$B$${k}))`],
-      [3, `IF(Locations!$D$${k}="","",Locations!$D$${k}&" "&IF(Locations!$C$${k}="pipe","PIPE","CELL")&IF(Locations!$D$${k}=1,"","S"))`],
-      [4, `IF(Locations!$E$${k}="","",Locations!$E$${k})`],
-      [5, `IF(${wsum}=0,"",IFERROR(_xlfn.MINIFS(Gantt!$G$${G_FIRST}:$G$${lastRow},${cb},${code}),""))`, DT],
-      [6, `IF(${wsum}=0,"",${mx(pf, 'MAXIFS')})`, DT],
-      [7, `IF(${wsum}=0,"",${mx(fen, 'MAXIFS')})`, DT],
-      [8, `IF(${wsum}=0,"",SUMPRODUCT((${cb}=${code})*${w}*${pp})/${wsum})`, '0%'],
-      [9, `IF(${wsum}=0,"",SUMPRODUCT((${cb}=${code})*${w}*${ap})/${wsum})`, '0%'],
-      [10, `IF(${wsum}=0,"",(I${r}-H${r})*100)`, '+0;-0;0'],
-      [11, `IF(${wsum}=0,"",IF(${buf}<0,"RED",IF(Gantt!$C$4<=Project!$B$10,"GREEN",IF(${mx(fen, 'MAXIFS')}>${mx(pf, 'MAXIFS')}+0.1/24,"ORANGE",IF(OR(${buf}<2,${mx(vr, 'MAXIFS')}>0.1),"YELLOW","GREEN")))))`],
-      [12, `IF(Locations!$A$${k}="","",Locations!$F$${k})`],
+      [4, `IF(Locations!$D$${k}="","",Locations!$D$${k}&" "&IF(Locations!$C$${k}="pipe","PIPE","CELL")&IF(Locations!$D$${k}=1,"","S"))`],
+      [5, `IF(Locations!$E$${k}="","",Locations!$E$${k})`],
+      [6, `IF(${wsum}=0,"",IFERROR(_xlfn.MINIFS(Gantt!$G$${G_FIRST}:$G$${lastRow},${cb},${code}),""))`, DT],
+      [7, `IF(${wsum}=0,"",${mx(pf, 'MAXIFS')})`, DT],
+      [8, `IF(${wsum}=0,"",${mx(fen, 'MAXIFS')})`, DT],
+      [9, `IF(${wsum}=0,"",SUMPRODUCT((${cb}=${code})*${w}*${pp})/${wsum})`, '0%'],
+      [10, `IF(${wsum}=0,"",SUMPRODUCT((${cb}=${code})*${w}*${ap})/${wsum})`, '0%'],
+      [11, `IF(${wsum}=0,"",(J${r}-I${r})*100)`, '+0;-0;0'],
+      [12, `IF(${wsum}=0,"",IF(${buf}<0,"RED",IF(Gantt!$C$4<=Project!$B$10,"GREEN",IF(${mx(fen, 'MAXIFS')}>${mx(pf, 'MAXIFS')}+0.1/24,"ORANGE",IF(OR(${buf}<2,${mx(vr, 'MAXIFS')}>0.1),"YELLOW","GREEN")))))`],
+      [3, `IF(Locations!$A$${k}="","",Locations!$F$${k})`],
     ]
     cells.forEach(([c, f, nf]) => {
       const x = ws.getCell(r, c)
       x.value = { formula: f }; x.fill = solid(zebra); x.border = box
-      x.font = font(c === 1 ? TEAL : INK, c === 1 ? 11 : 10, c === 1 || c === 11 || c === 9)
-      x.alignment = { vertical: 'middle', horizontal: c === 2 ? 'left' : 'center', indent: c === 2 ? 1 : 0, wrapText: c === 12 }
+      x.font = font(c === 1 ? TEAL : INK, c === 1 ? 11 : 10, c === 1 || c === 12 || c === 10)
+      x.alignment = { vertical: 'middle', horizontal: c === 2 ? 'left' : 'center', indent: c === 2 ? 1 : 0, wrapText: c === 3 }
       if (nf) x.numFmt = nf
     })
     ws.getRow(r).height = 116
@@ -120,8 +120,8 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
     }
   }
   const lastCulvert = first + n - 1
-  const lvl = LEVELS.map((l, i) => ({ type: 'expression' as const, priority: 1 + i, formulae: [`$K${first}="${LEVEL_INFO[l].label}"`], style: { fill: cfFill(LEVEL_INFO[l].bg), font: { bold: true, color: { argb: 'FF' + LEVEL_INFO[l].fg.replace('#', '').toUpperCase() } } } }))
-  ws.addConditionalFormatting({ ref: `K${first}:K${lastCulvert}`, rules: lvl })
+  const lvl = LEVELS.map((l, i) => ({ type: 'expression' as const, priority: 1 + i, formulae: [`$L${first}="${LEVEL_INFO[l].label}"`], style: { fill: cfFill(LEVEL_INFO[l].bg), font: { bold: true, color: { argb: 'FF' + LEVEL_INFO[l].fg.replace('#', '').toUpperCase() } } } }))
+  ws.addConditionalFormatting({ ref: `L${first}:L${lastCulvert}`, rules: lvl })
   ws.addConditionalFormatting({ ref: 'B6:D6', rules: LEVELS.map((l, i) => ({ type: 'expression' as const, priority: 10 + i, formulae: [`$C$6="${LEVEL_INFO[l].label}"`], style: { fill: cfFill(LEVEL_INFO[l].bg), font: { bold: true, color: { argb: 'FF' + LEVEL_INFO[l].fg.replace('#', '').toUpperCase() } } } })) })
 
   ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: trackPlan ? 0 : 1, horizontalCentered: true, margins: { left: 0.3, right: 0.3, top: 0.3, bottom: 0.3, header: 0.1, footer: 0.1 } }
