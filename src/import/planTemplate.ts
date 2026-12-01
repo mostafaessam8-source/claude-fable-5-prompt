@@ -6,7 +6,7 @@
  */
 import ExcelJS from 'exceljs'
 import { computeProject } from '../engine/schedule'
-import { composeName, composeScope, KINDS, type CulvertKind, type SiteLayout } from '../layout/parse'
+import { composeName, composeScope, KINDS, tk, type CulvertKind, type SiteLayout } from '../layout/parse'
 import { lagToKeepStart, linksOf, splitDateTime } from '../links/edit'
 import type { ActivityInput, ExtraLink, Project, Rel } from '../model/types'
 import { DELAY_CAUSES } from '../protocol/lists'
@@ -40,7 +40,7 @@ function banner(ws: ExcelJS.Worksheet, title: string, width: number) {
 }
 
 /** The template, empty (a worked example of two rows) or filled from a project. */
-export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[], cards?: (CardsImage | undefined)[]): Promise<Uint8Array> {
+export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[], cards?: (CardsImage | undefined)[], trackPlan?: CardsImage): Promise<Uint8Array> {
   const wb = new ExcelJS.Workbook()
   wb.creator = 'SAR Possession Tracker'
   const st = project?.settings
@@ -89,6 +89,10 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
     { code: 'C291', chainage: 'KM 339+790', cells: 3, kind: 'cell', length: '21 m', lines: 'Main Line 1 & Main Line 3', otmp: 'TSO', station: 'Station 29' },
   ]
   lay.forEach((l) => ls.addRow([l.code, l.chainage, l.kind, l.cells, l.length, l.lines, l.otmp, l.station]))
+  // helper for the forms and the dashboard: "C290 · TK 338+866" (the chainage as TK, track kilometre)
+  ls.getColumn(10).width = 26
+  const lh = ls.getCell(1, 10); lh.value = 'Label (automatic)'; lh.fill = solid('#768692'); lh.font = font('#FFFFFF', 10, true); lh.alignment = center; lh.border = box
+  for (let r = 2; r <= 60; r++) { const x = ls.getCell(r, 10); x.value = { formula: `IF($A${r}="","",$A${r}&"  ·  "&IF(LEFT(TRIM($B${r}),2)="KM","TK"&MID(TRIM($B${r}),3,99),$B${r}))` }; x.font = font('#6B7B80', 9) }
   ls.getRow(1).eachCell((c) => { c.fill = solid(TEAL); c.font = font('#FFFFFF', 10, true); c.alignment = center; c.border = box })
   for (let r = 2; r <= Math.max(lay.length + 1, 12); r++) for (let c = 1; c <= 8; c++) { const x = ls.getCell(r, c); x.fill = solid('#FFF2CC'); x.border = box }
   for (let r = 2; r <= 60; r++) ls.getCell(r, 3).dataValidation = { type: 'list', allowBlank: true, formulae: ['"cell,pipe"'] }
@@ -137,13 +141,14 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
   const acts = Math.max(150, (project ? project.locations.reduce((n, l) => n + l.activities.length, 0) : 0) + 30)
   const hours = Math.min(168, Math.max(24, Math.ceil(project ? (project.settings.unit === 'days' ? project.settings.duration * 24 : project.settings.duration) : 48)))
   const used = project ? project.locations.reduce((n, l) => n + l.activities.length, 0) : 40
+  const tkLay = (l: SiteLayout): SiteLayout => ({ ...l, chainage: tk(l.chainage) })
   // one header block (name, site layout card, figures) per culvert; the Gantt prints one culvert per page
   let at = 0
   const blocks: GanttBlock[] = project
-    ? project.locations.map((l, i) => { const b = { start: at, code: lay[i]?.code ?? '', title: `${(lay[i] ? composeName(lay[i]) : l.name).toUpperCase()}${lay[i] && composeScope(lay[i]) ? `   ·   ${composeScope(lay[i])}` : ''}`, card: cards?.[i] }; at += l.activities.length; return b })
-    : [{ start: 0, code: lay[0]?.code ?? 'C290', title: `${composeName(lay[0]).toUpperCase()}   ·   ${composeScope(lay[0])}`, card: cards?.[0] }]
+    ? project.locations.map((l, i) => { const b = { start: at, code: lay[i]?.code ?? '', title: `${(lay[i] ? composeName(tkLay(lay[i])) : l.name).toUpperCase()}${lay[i] && composeScope(lay[i]) ? `   ·   ${composeScope(lay[i])}` : ''}`, card: cards?.[i] }; at += l.activities.length; return b })
+    : [{ start: 0, code: lay[0]?.code ?? 'C290', title: `${composeName(tkLay(lay[0])).toUpperCase()}   ·   ${composeScope(lay[0])}`, card: cards?.[0] }]
   const g = addGantt(wb, { hours, acts, used, blocks })
-  addDashboard(wb, dash, g, lay, cards)
+  addDashboard(wb, dash, g, lay, cards, trackPlan)
   addForms(wb, g, acts, { ref: project ? `${lay[0]?.code || 'L1'}-01` : 'C290-01', code: lay[0]?.code ?? 'C290' })
   wb.calcProperties = { fullCalcOnLoad: true }
   // ---- Lists ----

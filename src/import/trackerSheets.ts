@@ -47,15 +47,15 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
   const rowOf = (i: number) => G_FIRST + BLOCK * blocks.filter((b) => b.start <= i).length + 2 * i
   const lastRow = rowOf(acts - 1) + 1
   const L = (c: number) => colName(c)
-  const widths = [9, 7, 36, 10, 11, 10, 12.5, 12.5, 6, 6, 18, 6.5, 1]
+  const widths = [12, 7, 40, 10, 11, 10, 12.5, 12.5, 7, 7, 20, 7.5, 1]
   widths.forEach((w, i) => { ws.getColumn(i + 1).width = w })
+  for (const c of [2, 4, 5, 7, 8]) ws.getColumn(c).hidden = true // Culvert, Crew / Team, Hold point, Start, Finish: kept (the formulas use them) but not shown or printed
   for (let c = g0; c <= gEnd; c++) ws.getColumn(c).width = 2.7
   ws.getColumn(gEnd + 1).width = 1
   for (let c = H.AS; c <= H.PGR; c++) { ws.getColumn(c).width = 12; ws.getColumn(c).hidden = true }
 
   // ---- header block: document control, title, report time / level / buffer ----
   ws.mergeCells(1, 1, 1, 12); ws.getCell(1, 1).value = { formula: '"Function: "&Project!$B$13&"      Department: "&Project!$B$14' }; ws.getCell(1, 1).font = font(INK, 9, true)
-  ws.mergeCells(2, 1, 2, 12); ws.getCell(2, 1).value = { formula: '"Document Title: "&Project!$B$15' }; ws.getCell(2, 1).font = font(INK, 9)
   ws.getRow(1).height = 20; ws.getRow(2).height = 20
   const logo = wb.addImage({ buffer: sarLogoBytes() as unknown as ExcelJS.Buffer, extension: 'png' })
   ws.addImage(logo, { tl: { col: g0 - 1 + 0.2, row: 0.1 }, ext: { width: 190, height: Math.round(190 / SAR_LOGO_RATIO) } })
@@ -74,8 +74,10 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
   val(4, 5, 6, `IF(SUM(${range(H.W)})=0,"",IF($H$4<0,"RED",IF($C$4<=Project!$B$10,"GREEN",IF(MAX(${range(H.FEN)})>MAX(${range(H.PF)})+0.1/24,"ORANGE",IF(OR($H$4<2,MAX(${range(H.VAR)})>0.1),"YELLOW","GREEN")))))`)
   lab(4, 7, 7, 'BUFFER (h)')
   val(4, 8, 8, `IF(SUM(${range(H.W)})=0,"",ROUND((Project!$B$11-MAX(${range(H.FEN)}))*24,1))`, '0.0')
-  lab(4, 9, 9, 'POSSESSION')
-  val(4, 10, 12, 'TEXT(Project!$B$10,"dd-mmm hh:mm")&"  →  "&TEXT(Project!$B$11,"dd-mmm hh:mm")')
+  lab(4, 9, 10, 'BUFFER (h)')
+  val(4, 11, 12, '$H$4', '0.0')
+  lab(4, g0, g0 + 7, 'POSSESSION')
+  val(4, g0 + 8, Math.min(gEnd, g0 + 30), 'TEXT(Project!$B$10,"dd-mmm hh:mm")&"  →  "&TEXT(Project!$B$11,"dd-mmm hh:mm")')
   ws.getRow(4).height = 22
 
   // ---- day band (row 5) and the hours (row 6) ----
@@ -182,7 +184,7 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
     ],
   })
   ws.addConditionalFormatting({ ref: `${cl}6:${L(gEnd)}6`, rules: [{ type: 'expression', priority: pri++, formulae: [`AND(${cl}$6<=${CUT},${cl}$6+1/24>${CUT})`], style: { fill: cfFill('#000000'), font: { bold: true, color: { argb: 'FFFFFFFF' } } } }] })
-  const lvl = (ref: string, cell: string) => ws.addConditionalFormatting({ ref, rules: LEVELS.map((l) => ({ type: 'expression' as const, priority: pri++, formulae: [`${cell}="${LEVEL_INFO[l].label}"`], style: { fill: cfFill(LEVEL_INFO[l].bg), font: { bold: true, color: { argb: 'FF' + LEVEL_INFO[l].fg.replace('#', '').toUpperCase() } } } })) })
+  const lvl = (ref: string, cell: string) => ws.addConditionalFormatting({ ref, rules: LEVELS.map((l) => ({ type: 'expression' as const, priority: pri++, formulae: [`LEFT(${cell},${LEVEL_INFO[l].label.length})="${LEVEL_INFO[l].label}"`], style: { fill: cfFill(LEVEL_INFO[l].bg), font: { bold: true, color: { argb: 'FF' + LEVEL_INFO[l].fg.replace('#', '').toUpperCase() } } } })) })
   lvl('E4:F4', '$E$4')
   ws.addConditionalFormatting({ ref: `K${G_FIRST}:K${lastRow}`, rules: [
     { type: 'expression', priority: pri++, formulae: [`OR(ISNUMBER(SEARCH("Delayed",$K${G_FIRST})),ISNUMBER(SEARCH("LATE",$K${G_FIRST})),ISNUMBER(SEARCH("BEHIND",$K${G_FIRST})))`], style: { fill: cfFill('#F8D7D8'), font: { bold: true, color: { argb: 'FFCB2C30' } } } },
@@ -208,12 +210,13 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
       if (nf) x.numFmt = nf
       for (let c = c1; c <= c2; c++) ws.getCell(top, c).fill = solid(INK)
     }
-    dark(1, 4, bk.title || (bk.code ? `CULVERT ${bk.code}` : 'CULVERT'), 12)
-    dark(5, 6, { formula: lvlF }, 11, undefined, 'center'); lvlCells.push(`E${top}`)
-    dark(7, 8, { formula: `IF(${wsum}=0,"","BUFFER "&TEXT(${buf},"0.0")&" h")` }, 10, undefined, 'center')
-    dark(9, 12, { formula: `IF(${wsum}=0,"","PLAN "&TEXT(SUMPRODUCT((${cb}=${code})*${w}*${pp})/${wsum},"0%")&"  ·  ACTUAL "&TEXT(SUMPRODUCT((${cb}=${code})*${w}*${ap})/${wsum},"0%"))` }, 10, undefined, 'center')
-    dark(g0, Math.min(gEnd, g0 + 23), { formula: `IF(${wsum}=0,"","FORECAST FINISH  "&TEXT(${mx(fen, 'MAXIFS')},"ddd dd-mmm hh:mm")&"      HAND-BACK  "&TEXT(Project!$B$11,"ddd dd-mmm hh:mm"))` }, 10)
-    if (gEnd >= g0 + 24) dark(g0 + 24, gEnd, { formula: `IF(${wsum}=0,"",COUNTIFS(${cb},${code},${vr},">0.1")&" OF "&COUNTIFS(${cb},${code},${w},">0")&" ACTIVITIES BEHIND PLAN")` }, 10)
+    dark(1, 6, bk.title || (bk.code ? `CULVERT ${bk.code}` : 'CULVERT'), 12)
+    dark(9, 10, { formula: lvlF }, 11, undefined, 'center'); lvlCells.push(`I${top}`)
+    dark(11, 12, { formula: `IF(${wsum}=0,"","BUFFER "&TEXT(${buf},"0.0")&" h")` }, 10, undefined, 'center')
+    const g1c = Math.min(gEnd, g0 + 11), g2c = Math.min(gEnd, g0 + 39)
+    dark(g0, g1c, { formula: `IF(${wsum}=0,"","PLAN "&TEXT(SUMPRODUCT((${cb}=${code})*${w}*${pp})/${wsum},"0%")&"  ·  ACTUAL "&TEXT(SUMPRODUCT((${cb}=${code})*${w}*${ap})/${wsum},"0%"))` }, 10, undefined, 'center')
+    if (g2c > g1c) dark(g1c + 1, g2c, { formula: `IF(${wsum}=0,"","FORECAST FINISH  "&TEXT(${mx(fen, 'MAXIFS')},"ddd dd-mmm hh:mm")&"      HAND-BACK  "&TEXT(Project!$B$11,"ddd dd-mmm hh:mm"))` }, 10)
+    if (gEnd > g2c) dark(g2c + 1, gEnd, { formula: `IF(${wsum}=0,"",COUNTIFS(${cb},${code},${vr},">0.1")&" OF "&COUNTIFS(${cb},${code},${w},">0")&" BEHIND PLAN")` }, 10)
     ws.getRow(top).height = 24
     // the second line: plan finish, hold points of the protocol, manpower
     const pr = (col: string) => `Plan!$${col}$${PLAN_FIRST}:$${col}$${PLAN_FIRST + acts - 1}`
@@ -287,26 +290,26 @@ export function addForms(wb: ExcelJS.Workbook, g: ReturnType<typeof addGantt>, a
   const { H, lastRow } = g
   const R = (c: number) => `Gantt!$${colName(c)}$${G_FIRST}:$${colName(c)}$${lastRow}`
   const level = 'Gantt!$E$4'
+  // the project name without its short code in front ("CRP2 – Culverts …" → "Culverts …")
+  const PX = 'IFERROR(MID(Project!$B$4,FIND("–",Project!$B$4)+2,200),Project!$B$4)'
   const pctSum = (a: number, w: number) => `IF(SUM(${R(w)})=0,0,SUMPRODUCT(${R(w)},${R(a)})/SUM(${R(w)}))`
-  const lvlCF = (ws: ExcelJS.Worksheet, ref: string, cell: string) => ws.addConditionalFormatting({ ref, rules: LEVELS.map((l, i) => ({ type: 'expression' as const, priority: 100 + i, formulae: [`${cell}="${LEVEL_INFO[l].label}"`], style: { fill: cfFill(LEVEL_INFO[l].bg), font: { bold: true, color: { argb: 'FF' + LEVEL_INFO[l].fg.replace('#', '').toUpperCase() } } } })) })
+  const lvlCF = (ws: ExcelJS.Worksheet, ref: string, cell: string) => ws.addConditionalFormatting({ ref, rules: LEVELS.map((l, i) => ({ type: 'expression' as const, priority: 100 + i, formulae: [`LEFT(${cell},${LEVEL_INFO[l].label.length})="${LEVEL_INFO[l].label}"`], style: { fill: cfFill(LEVEL_INFO[l].bg), font: { bold: true, color: { argb: 'FF' + LEVEL_INFO[l].fg.replace('#', '').toUpperCase() } } } })) })
 
   // ---- Appendix D: Shutdown Status Update ----
   const d = form(wb, 'Status Update', 'Appendix D – Shutdown Status Update', [
-    { label: 'Project / Location', formula: 'Project!$B$4&"  —  "&_xlfn.TEXTJOIN(", ",TRUE,Locations!$A$2:$A$60)' },
+    { label: 'Project / Location', formula: `${PX}&"  —  "&_xlfn.TEXTJOIN(", ",TRUE,Locations!$J$2:$J$60)` },
     { label: 'Shutdown Ref', formula: 'IF(Project!$B$8="","—",Project!$B$8)' },
     { label: 'Update Time', formula: 'Gantt!$C$4', nf: DT },
-    { label: 'Overall Progress', formula: pctSum(H.AP, H.W), nf: '0.0%' },
-    { label: 'Planned', formula: pctSum(H.PP, H.W), nf: '0.0%' },
+    { label: 'Planned Progress %', formula: pctSum(H.PP, H.W), nf: '0.0%' },
+    { label: 'Actual Progress %', formula: pctSum(H.AP, H.W), nf: '0.0%' },
     { label: 'Variance', formula: `(${pctSum(H.AP, H.W)}-${pctSum(H.PP, H.W)})*100`, nf: '+0.0" pts";-0.0" pts";0.0" pts"' },
-    { label: 'Delay', formula: `MAX(${R(H.VAR)})`, nf: '0.0" h behind (worst activity)"' },
     { label: 'Current Forecast', formula: `MAX(${R(H.FEN)})`, nf: DT },
     { label: 'Original Handback', formula: 'Project!$B$11', nf: DT },
-    { label: 'Outstanding Activities', formula: `SUMPRODUCT((${R(H.W)}>0)*(${R(H.AP)}<1))&" of "&COUNTIF(${R(H.W)},">0")&" activities not complete  ·  "&COUNTIF(${R(H.VAR)},">0.1")&" behind plan"` },
     { label: 'Recovery', input: true },
     { label: 'SAR Support', input: true },
     { label: 'Operational Impact', input: true },
     { label: 'Next Update', formula: `IF(${level}="","",Gantt!$C$4+${FREQ(level)})`, nf: DT },
-    { label: 'Status: Green / Yellow / Orange / Red', formula: level },
+    { label: 'Status: Green / Yellow / Orange / Red', formula: `IF(${level}="","",${level}&"  ·  "&IF(MAX(${R(H.VAR)})>0.1,TEXT(MAX(${R(H.VAR)}),"0.0")&" h behind plan",IF(MIN(${R(H.VAR)})<-0.1,TEXT(-MIN(${R(H.VAR)}),"0.0")&" h ahead of plan","on time")))` },
   ])
   lvlCF(d.ws, `B${d.rowOf['Status: Green / Yellow / Orange / Red']}`, `$B$${d.rowOf['Status: Green / Yellow / Orange / Red']}`)
   levelBlock(d.ws, d.next + 1)
@@ -325,7 +328,7 @@ export function addForms(wb: ExcelJS.Workbook, g: ReturnType<typeof addGantt>, a
   const g1 = `MATCH(${bSel},Gantt!$A$1:$A$${lastRow},0)`
   const gv = (col: string, off: number) => `INDEX(Gantt!$${col}:$${col},${g1}+${off})`
   const b = form(wb, 'Delay Notification', 'Appendix B – Delay Notification Template', [
-    { label: 'Project / Location', formula: `IFERROR(Project!$B$4&"  —  Culvert "&INDEX(Plan!$A:$A,${m}),"select the activity Ref above")` },
+    { label: 'Project / Location', formula: `IFERROR(${PX}&"  —  Culvert "&IFERROR(INDEX(Locations!$J$2:$J$60,MATCH(INDEX(Plan!$A:$A,${m}),Locations!$A$2:$A$60,0)),INDEX(Plan!$A:$A,${m})),"select the activity Ref above")` },
     { label: 'Shutdown Ref', formula: 'IF(Project!$B$8="","—",Project!$B$8)' },
     { label: 'Date / Time', formula: 'Gantt!$C$4', nf: DT },
     { label: 'Activity', formula: `IFERROR(${gv('C', 0)}&IF(${gv('E', 0)}<>"","   ["&${gv('E', 0)}&"]",""),"")` },
@@ -354,7 +357,7 @@ export function addForms(wb: ExcelJS.Workbook, g: ReturnType<typeof addGantt>, a
   const known = `COUNTIF(Locations!$A$2:$A$60,${cs})>0`
   const levelC = `IF(NOT(${known}),"",IF(${buf}<0,"RED",IF(Gantt!$C$4<=Project!$B$10,"GREEN",IF(${mx(H.FEN, 'MAXIFS')}>${mx(H.PF, 'MAXIFS')}+0.1/24,"ORANGE",IF(OR(${buf}<2,${mx(H.VAR, 'MAXIFS')}>0.1),"YELLOW","GREEN")))))`
   const c = form(wb, 'Recovery Plan', 'Appendix C – Recovery Plan Template', [
-    { label: 'Project / Location', formula: `Project!$B$4&"  —  Culvert "&${cs}&IFERROR("  ("&INDEX(Locations!$B$2:$B$60,MATCH(${cs},Locations!$A$2:$A$60,0))&")","")` },
+    { label: 'Project / Location', formula: `${PX}&"  —  Culvert "&IFERROR(INDEX(Locations!$J$2:$J$60,MATCH(${cs},Locations!$A$2:$A$60,0)),${cs})` },
     { label: 'Current Status', formula: levelC },
     { label: 'Buffer to hand-back', formula: `IF(${known},${buf},"")`, nf: '0.0" h"' },
     { label: 'Delay / Root Cause', formula: `COUNTIFS(${R(2)},${cs},${R(H.VAR)},">0.1")&" activity(ies) behind plan; worst "&TEXT(${mx(H.VAR, 'MAXIFS')},"0.0")&" h"&IFERROR(" — "&INDEX(Plan!$N:$N,MATCH(1,INDEX((Plan!$A$2:$A$${PLAN_FIRST + acts + 40}=${cs})*(Plan!$N$2:$N$${PLAN_FIRST + acts + 40}<>""),0),0)+1),"")` },

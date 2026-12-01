@@ -88,3 +88,8 @@ export function trackLines(lines: string): string[] {
   const parts = lines.split(/\s*(?:&|\+|,|\/|\band\b)\s*/i).map((x) => x.replace(/^main\s+/i, '').trim().toUpperCase()).filter(Boolean)
   return (parts.length ? parts : ['']).slice(0, 4)
 }
+
+/** The chainage as the SAR people write it: "KM 338+866" → "TK 338+866" (track kilometre). */
+export function tk(chainage: string): string {
+  return chainage.replace(/^\s*K\.?M\.?\s*/i, 'TK ').trim()
+}
