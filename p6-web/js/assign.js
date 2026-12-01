@@ -240,7 +240,7 @@
     // right header: two tiers
     const tops = []; P.per.forEach((q, i) => { const last = tops[tops.length - 1]; if (last && last.t === q.top) last.n++; else tops.push({ t: q.top, n: 1, i }); });
     const dayCol = P.per.findIndex((q) => dd >= q.s && dd < q.e);
-    rh.innerHTML = `<div class="ra-hr" style="width:${P.per.length * cw + 90}px"><div class="ra-ht"><div class="ra-hc ra-tot" style="width:90px">${esc(B('Total', 'الإجمالي'))}</div>${tops.map((x) => `<div class="ra-hc" style="width:${x.n * cw}px">${esc(x.t)}</div>`).join('')}</div><div class="ra-hb"><div class="ra-hc ra-tot" style="width:90px" title="${esc(B(M[1], M[2]))}">${esc(M[3] === 'c' ? B('Cost', 'تكلفة') : B('Units', 'وحدات'))}</div>${P.per.map((q, i) => `<div class="ra-hc${i === dayCol ? ' dd' : ''}" style="width:${cw}px">${esc(q.bot)}</div>`).join('')}</div></div>`;
+    rh.innerHTML = `<div class="ra-hr" style="width:${P.per.length * cw + 90}px"><div class="ra-ht"><div class="ra-hc ra-tot" style="width:90px">${esc(B('Total', 'الإجمالي'))}</div>${tops.map((x) => `<div class="ra-hc" style="width:${x.n * cw}px">${esc(x.t)}</div>`).join('')}</div><div class="ra-hb"><div class="ra-hc ra-tot" style="width:90px" title="${esc(B(M[1], M[2]))}">${esc(M[3] === 'c' ? B('Cost', 'تكلفة') : B('Units', 'وحدات'))}</div>${P.per.map((q, i) => `<div class="ra-hc${i === dayCol ? ' ra-now' : ''}" style="width:${cw}px">${esc(q.bot)}</div>`).join('')}</div></div>`;
     // sizes
     const H = flat.length * RH; ls.style.height = rs.style.height = H + 'px'; ls.style.width = lw + 'px'; rs.style.width = P.per.length * cw + 90 + 'px';
     // first aggregated column (for band label span)
@@ -271,6 +271,11 @@
       const sx = rb.scrollLeft, wv = rb.clientWidth || 600, c0 = Math.max(0, Math.floor(sx / cw) - 3), c1 = Math.min(P.per.length, Math.ceil((sx + wv) / cw) + 3);
       let h2 = ''; for (let i = i0; i < i1; i++) h2 += rowR(flat[i], i, c0, c1); rs.innerHTML = h2;
     }
+    // row ruler: a guide line that follows the mouse across both panes (grid + time-phased spreadsheet)
+    const rulerL = document.createElement('div'), rulerR = document.createElement('div'); rulerL.className = rulerR.className = 'ra-ruler'; lb.appendChild(rulerL); rb.appendChild(rulerR);
+    const moveRuler = (ev, host) => { const bb = host.getBoundingClientRect(), y = ev.clientY - bb.top + host.scrollTop; const i = Math.floor(y / RH); if (i < 0 || i >= flat.length) { rulerL.style.display = rulerR.style.display = 'none'; return; } rulerL.style.display = rulerR.style.display = 'block'; rulerL.style.top = rulerR.style.top = i * RH + 'px'; };
+    lb.addEventListener('mousemove', (ev) => moveRuler(ev, lb)); rb.addEventListener('mousemove', (ev) => moveRuler(ev, rb));
+    lb.addEventListener('mouseleave', () => { rulerL.style.display = rulerR.style.display = 'none'; }); rb.addEventListener('mouseleave', () => { rulerL.style.display = rulerR.style.display = 'none'; });
     paint();
     lb.scrollTop = rb.scrollTop = ST.sy || 0; lb.scrollLeft = ST.sxl || 0; rb.scrollLeft = ST.sxr || 0;
     let busy = false;
