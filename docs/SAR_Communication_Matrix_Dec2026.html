@@ -47,6 +47,13 @@ ul{list-style:none;margin:0;padding:0}
 .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:2px}
 .chip{font-size:11.5px;background:var(--tint);border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:#2f4a52;white-space:nowrap}
 .chip.all{background:#fff}
+a.chip.map{display:inline-flex;align-items:center;gap:4px;text-decoration:none;color:var(--teal);border-color:var(--teal);background:#fff;font-weight:700;min-height:28px}
+a.chip.map svg{width:13px;height:13px;fill:currentColor}
+.sites{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr))}
+.site{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.site b{display:block;font-size:20px;color:var(--teal);line-height:1.1}
+.site span{font-size:13px;color:#2f4a52;font-weight:700}
+.btn.map{background:#fff;color:var(--teal);border:1.5px solid var(--teal)}
 .acts{display:flex;gap:6px;flex:none}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;min-width:44px;padding:0 12px;border-radius:9px;font-weight:700;font-size:13.5px;text-decoration:none;color:#fff;border:0;cursor:pointer;font-family:inherit}
 .btn svg{width:18px;height:18px;fill:currentColor;flex:none}
@@ -80,6 +87,8 @@ footer{margin-top:20px;font-size:12px;color:#6B7B80;display:flex;justify-content
 <div class="row2"><select id="loc" aria-label="Location"></select><input id="q" type="search" placeholder="Search name, function or number" aria-label="Search"><button class="now" id="now" type="button">On duty now</button></div>
 </div>
 <div id="out"></div>
+<h2>Site locations</h2>
+<div class="sites" id="sites"></div>
 <h2>Pre-shutdown</h2>
 <section class="card"><h3>Site preparation supervision (mobilization of materials &amp; equipment)</h3><ul id="pre"></ul></section>
 <h2>Notes</h2>
@@ -91,6 +100,9 @@ var DATA={"groups":[{"f":"PM/CM","people":[{"n":"Ahmed Youssef","m":"059 319 634
 var SLOTS=['00:00–06:00','06:00–12:00','12:00–18:00','18:00–23:59'];
 var ICON_C='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg>';
 var ICON_W='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.15l-.3-.18-3 .78.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.25-.12-1.46-.72-1.7-.8-.22-.08-.4-.12-.56.12-.17.25-.64.8-.78.97-.14.16-.28.18-.53.06a6.7 6.7 0 0 1-3.3-2.9c-.25-.43.25-.4.72-1.33.08-.16.04-.3-.02-.42l-.78-1.88c-.2-.5-.4-.43-.56-.44h-.48c-.16 0-.42.06-.64.3-.22.25-.84.82-.84 2s.86 2.32.98 2.48c.12.16 1.7 2.6 4.1 3.65 1.52.66 2.12.72 2.88.6.46-.07 1.46-.6 1.66-1.18.2-.58.2-1.08.14-1.18-.06-.1-.22-.16-.47-.28z"/></svg>';
+var MAPS={C290:[24.8592778,47.7183611,'KM 338+866'],C291:[24.8557222,47.7099722,'KM 339+790'],C295:[24.8421944,47.6786667,'KM 343+290'],C309:[24.8115556,47.6069167,'KM 351+291'],C310:[24.8091667,47.6014722,'KM 351+915']};
+var ICON_P='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>';
+function mapUrl(c){var m=MAPS[c];return 'https://www.google.com/maps/search/?api=1&query='+m[0]+','+m[1]}
 var day=0, slot=0;
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function acts(p){
@@ -98,7 +110,7 @@ function acts(p){
   var intl='966'+p.d.slice(1);
   return '<div class="acts"><a class="btn call" href="tel:+'+intl+'" aria-label="Call '+esc(p.n)+'">'+ICON_C+'<span>Call</span></a><a class="btn wa" href="https://wa.me/'+intl+'" target="_blank" rel="noopener" aria-label="WhatsApp '+esc(p.n)+'">'+ICON_W+'<span>WhatsApp</span></a></div>';
 }
-function chips(l){return '<div class="chips">'+l.map(function(x){return '<span class="chip'+(x==='All locations'?' all':'')+'">'+esc(x)+'</span>'}).join('')+'</div>'}
+function chips(l){return '<div class="chips">'+l.map(function(x){var m=x.match(/^(C\d+)/); if(m&&MAPS[m[1]]) return '<a class="chip map" href="'+mapUrl(m[1])+'" target="_blank" rel="noopener" aria-label="Open '+esc(m[1])+' in Google Maps">'+ICON_P+esc(x)+'</a>'; return '<span class="chip'+(x==='All locations'?' all':'')+'">'+esc(x)+'</span>'}).join('')+'</div>'}
 function personRow(p){
   return '<li class="person"><div class="who"><span class="name">'+esc(p.n)+'</span><a class="num" dir="ltr" '+(p.ok?'href="tel:+966'+p.d.slice(1)+'"':'')+'>'+esc(p.m)+'</a>'+(p.ok?'':'<span class="warn">Check this number (not a 10-digit mobile)</span>')+chips(p.l)+'</div>'+acts(p)+'</li>';
 }
@@ -148,6 +160,7 @@ function setPressed(){
   }
   document.getElementById('now').addEventListener('click',function(){ if(!nowSlot()){ document.getElementById('stamp').textContent='The shutdown is 4–6 Dec 2026: showing Day 1.'; day=0;slot=0 } setPressed(); render() });
   nowSlot(); setPressed(); render();
+  document.getElementById('sites').innerHTML=Object.keys(MAPS).map(function(c){return '<div class="site"><div><b>'+c+'</b><span>TK '+MAPS[c][2].replace('KM ','')+'</span></div><a class="btn map" href="'+mapUrl(c)+'" target="_blank" rel="noopener" aria-label="Open '+c+' in Google Maps">'+ICON_P+'<span style="display:inline">Google Maps</span></a></div>'}).join('');
   document.getElementById('pre').innerHTML=DATA.pre.map(function(p){return '<li class="person"><div class="who"><span class="name">'+esc(p.n)+'</span><span class="num" dir="ltr">'+esc(p.r)+' · '+esc(p.m)+'</span></div>'+acts(p)+'</li>'}).join('');
 })();
 </script>
