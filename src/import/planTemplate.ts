@@ -15,7 +15,7 @@ import { LEVELS, LEVEL_INFO } from '../protocol/status'
 import { box, center, font, left, solid } from '../export/styles'
 import type { CardsImage } from '../export/siteLayouts'
 import { addDashboard } from './dashboardSheet'
-import { addForms, addGantt, type GanttBlock } from './trackerSheets'
+import { addForms, addGantt, colName, type GanttBlock } from './trackerSheets'
 import { date, ImportError, isBlank, num, plain, text, addUnits } from './cells'
 
 export const PLAN_MARK = 'SAR SHUTDOWN PLAN TEMPLATE'
@@ -148,6 +148,10 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
     ? project.locations.map((l, i) => { const b = { start: at, code: lay[i]?.code ?? '', title: `${(lay[i] ? composeName(tkLay(lay[i])) : l.name).toUpperCase()}${lay[i] && composeScope(lay[i]) ? `   ·   ${composeScope(lay[i])}` : ''}`, card: cards?.[i] }; at += l.activities.length; return b })
     : [{ start: 0, code: lay[0]?.code ?? 'C290', title: `${composeName(tkLay(lay[0])).toUpperCase()}   ·   ${composeScope(lay[0])}`, card: cards?.[0] }]
   const g = addGantt(wb, { hours, acts, used, blocks })
+  // the delay cause as typed on the Gantt (outside the print area) or, when empty, in this sheet: what the forms read
+  pl.getColumn(19).width = 22
+  const sh = pl.getCell(1, 19); sh.value = 'Delay cause (effective)'; sh.fill = solid('#768692'); sh.font = font('#FFFFFF', 10, true); sh.alignment = center; sh.border = box
+  for (let i = 0; i < acts; i++) { const r = 2 + i; const x = pl.getCell(r, 19); x.value = { formula: `IF(Gantt!$${colName(g.IN.CA)}$${g.rowOf(i)}<>"",Gantt!$${colName(g.IN.CA)}$${g.rowOf(i)},IF($N${r}="","",$N${r}))` }; x.font = font('#6B7B80', 9) }
   addDashboard(wb, dash, g, lay, cards, trackPlan)
   addForms(wb, g, acts, { ref: project ? `${lay[0]?.code || 'L1'}-01` : 'C290-01', code: lay[0]?.code ?? 'C290' })
   wb.calcProperties = { fullCalcOnLoad: true }
@@ -241,6 +245,26 @@ export async function parsePlanTemplate(data: ArrayBuffer | Uint8Array): Promise
       start: toDate(g('Start')), finish: toDate(g('Finish')), dur: num(g('Duration (h)')), hold: text(g('Hold point / inspection')), sar: norm(text(g('SAR attends (Yes/No)'))), cause: text(g('Delay cause')),
       as: toDate(g('Actual start')), af: toDate(g('Actual finish')), pct: num(g('% complete')), remarks: text(g('Remarks')) })
   })
+
+  // updates typed on the Gantt sheet (yellow cells right of the chart, not printed) win over the Plan sheet's actual columns
+  const gs = wb.getWorksheet('Gantt')
+  if (gs) {
+    const gh = new Map<string, number>()
+    gs.getRow(5).eachCell((c, i) => gh.set(norm(text(plain(c.value))), i))
+    const cAS = gh.get('actual start') ?? 0, cAF = gh.get('actual finish') ?? 0, cPC = gh.get('% complete') ?? 0, cCA = gh.get('delay cause') ?? 0, cRM = gh.get('remarks') ?? 0
+    const byRef = new Map(rows.filter((x) => x.ref).map((x) => [norm(x.ref), x]))
+    gs.eachRow((row, r) => {
+      if (r < 7) return
+      const pr = byRef.get(norm(text(plain(row.getCell(1).value))))
+      if (!pr) return
+      const v = (c: number) => (c ? plain(row.getCell(c).value) : null)
+      const a = toDate(v(cAS)); if (a) pr.as = a
+      const f = toDate(v(cAF)); if (f) pr.af = f
+      const pc = num(v(cPC)); if (pc != null) pr.pct = pc
+      const ca = text(v(cCA)); if (ca) pr.cause = ca
+      const rm = text(v(cRM)); if (rm) pr.remarks = rm
+    })
+  }
 
   const hoursOf = (d: Date) => Math.round(((d.getTime() - start.getTime()) / HOUR) * 60) / 60
   const locations = layouts.map((l) => ({ name: composeName(l), scope: composeScope(l), activities: [] as ActivityInput[] }))

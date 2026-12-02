@@ -11,6 +11,7 @@ import { SAR_LOGO_RATIO, sarLogoBytes } from '../brand/logo'
 import type { CardsImage } from '../export/siteLayouts'
 import { box, cfFill, center, font, solid } from '../export/styles'
 import { DOC_DEFAULTS } from '../protocol/docControl'
+import { DELAY_CAUSES } from '../protocol/lists'
 import { LEVELS, LEVEL_INFO } from '../protocol/status'
 
 const TEAL = '#00778B'
@@ -33,7 +34,7 @@ interface Opts { hours: number; acts: number; /** how many activity rows have da
 
 /** The Gantt column a cell of the helper block lives in. */
 const helper = (hours: number) => {
-  const h0 = 13 + hours + 5
+  const h0 = 13 + hours + 8
   return { AS: h0, AE: h0 + 1, FS: h0 + 2, FE: h0 + 3, W: h0 + 4, AP: h0 + 5, PP: h0 + 6, VAR: h0 + 7, FEN: h0 + 8, PF: h0 + 9, OV: h0 + 10, FIRST: h0 + 11, TOK: h0 + 12, REF: h0 + 13, REL: h0 + 14, PR: h0 + 15, PCAR: h0 + 16, GAP: h0 + 17, PGR: h0 + 18 }
 }
 
@@ -68,12 +69,17 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
   const val = (r: number, c1: number, c2: number, f: string, nf?: string) => { if (c2 > c1) ws.mergeCells(r, c1, r, c2); const x = ws.getCell(r, c1); x.value = { formula: f }; x.font = font(INK, 10, true); x.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }; x.fill = solid('#E6F1F4'); if (nf) x.numFmt = nf }
   // the update cell: outside the print area (right of the Gantt). Type the date and time of the update there; empty = automatic (now, kept inside the possession)
   const uc = gEnd + 3, ucL = L(uc)
-  ws.getColumn(gEnd + 2).width = 16; ws.getColumn(uc).width = 22
+  // per-activity update columns, also outside the print area: Actual start, Actual finish, % complete, Delay cause, Remarks
+  const IN = { AS: gEnd + 2, AF: gEnd + 3, PC: gEnd + 4, CA: gEnd + 5, RM: gEnd + 6 }
+  ;[17, 17, 11, 26, 30].forEach((w, i) => { ws.getColumn(gEnd + 2 + i).width = w })
+  ws.getColumn(gEnd + 7).width = 2
   const ul = ws.getCell(4, gEnd + 2); ul.value = 'UPDATE TIME ▸'; ul.font = font(TEAL, 9, true); ul.alignment = { vertical: 'middle', horizontal: 'right' }
   const ui = ws.getCell(4, uc); ui.fill = solid('#FFF2CC'); ui.border = box; ui.numFmt = 'dd-mmm-yyyy hh:mm'; ui.font = font(INK, 10, true); ui.alignment = { vertical: 'middle', horizontal: 'center' }
   ui.dataValidation = { type: 'date', operator: 'greaterThan', allowBlank: true, formulae: [36526], showErrorMessage: true, errorTitle: 'Update time', error: 'Type a date and time, e.g. 04-Dec-2026 14:30 (leave empty for the current time).' }
-  const un = ws.getCell(5, gEnd + 2); ws.mergeCells(5, gEnd + 2, 6, uc)
-  un.value = 'Type the date and time of this update in the yellow cell above (empty = now). This area is not printed.'; un.font = font('#6B7B80', 8); un.alignment = { wrapText: true, vertical: 'top', horizontal: 'left' }
+  ws.mergeCells(3, gEnd + 2, 3, gEnd + 6)
+  const un = ws.getCell(3, gEnd + 2); un.value = 'UPDATE  (not printed): type the update time above (empty = now) and, per activity, its actual start / finish, % complete, delay cause and remarks in the yellow cells'
+  un.font = font(INK, 8, true); un.alignment = { wrapText: true, vertical: 'middle', horizontal: 'left', indent: 1 }
+  ;['ACTUAL START', 'ACTUAL FINISH', '% COMPLETE', 'DELAY CAUSE', 'REMARKS'].forEach((h, i) => { ws.mergeCells(5, gEnd + 2 + i, 6, gEnd + 2 + i); const c = ws.getCell(5, gEnd + 2 + i); c.value = h; c.fill = solid(TEAL); c.font = font('#FFFFFF', 9, true); c.alignment = center; c.border = box })
   lab(4, 1, 2, 'REPORT TIME')
   ws.getCell(4, 1).value = { text: 'REPORT TIME ▸', hyperlink: `#Gantt!${ucL}4` } as ExcelJS.CellValue
   ws.getCell(4, 1).font = font(TEAL, 9, true); ws.getCell(4, 1).alignment = { vertical: 'middle', horizontal: 'right' }
@@ -134,7 +140,18 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
     ws.getCell(g1, 9).value = { formula: `IF(OR(${S}="",${F}=""),"",ROUND((${F}-${S})*24,2))` }
     ws.getCell(g1, 10).value = { formula: `IF(OR(${S}="",${F}=""),"",MAX(0,MIN(1,(${CUT}-${S})/(${F}-${S}))))` }
     // actual / forecast line
-    const AS = P('O'), AF = P('P'), PC = `N(${P('Q')})`
+    // the update cells of this activity (Gantt, outside the print area); the Plan sheet's actual columns are used when they are empty
+    const inp = (k: keyof typeof IN) => `$${L(IN[k])}${g1}`
+    const AS = `IF(${inp('AS')}<>"",${inp('AS')},IF(${P('O')}="","",${P('O')}))`, AF = `IF(${inp('AF')}<>"",${inp('AF')},IF(${P('P')}="","",${P('P')}))`, PC = `N(IF(${inp('PC')}<>"",${inp('PC')},${P('Q')}))`
+    ;(['AS', 'AF', 'PC', 'CA', 'RM'] as const).forEach((k) => {
+      ws.mergeCells(g1, IN[k], g2, IN[k])
+      const x = ws.getCell(g1, IN[k]); x.fill = solid('#FFF8DC'); x.border = box; x.font = font(INK, 9, true)
+      x.alignment = { vertical: 'middle', horizontal: k === 'CA' || k === 'RM' ? 'left' : 'center', wrapText: true, indent: k === 'CA' || k === 'RM' ? 1 : 0 }
+      for (const g of [g1, g2]) { const y = ws.getCell(g, IN[k]); y.fill = solid('#FFF8DC'); y.border = box }
+      if (k === 'AS' || k === 'AF') { x.numFmt = 'dd-mmm-yyyy hh:mm'; x.dataValidation = { type: 'date', operator: 'greaterThan', allowBlank: true, formulae: [36526], showErrorMessage: true, errorTitle: 'Date and time', error: 'Type a date and time, e.g. 04-Dec-2026 14:30.' } }
+      if (k === 'PC') { x.numFmt = '0%'; x.dataValidation = { type: 'decimal', operator: 'between', allowBlank: true, formulae: [0, 1], showErrorMessage: true, errorTitle: '% complete', error: 'Type a percentage between 0% and 100%.' } }
+      if (k === 'CA') x.dataValidation = { type: 'list', allowBlank: true, formulae: [`Lists!$A$2:$A$${DELAY_CAUSES.length + 1}`] }
+    })
     ws.getCell(g2, 7).value = { formula: `IF(OR(${S}="",${F}=""),"",IF(${AS}<>"",${AS},MAX(${CUT},${S})))` }
     ws.getCell(g2, 8).value = { formula: `IF(OR(${S}="",${F}=""),"",${F}+$${L(H.VAR)}${g1}/24)` }
     ws.getCell(g2, 9).value = { formula: `IF(AND(${AS}<>"",${AF}<>""),ROUND((${AF}-${AS})*24,2),"")` }
@@ -240,7 +257,7 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
   for (const c of lvlCells) lvl(c, `$${c.replace(/(\d+)/, '$$$1')}`)
   ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:6', printArea: `A1:${L(gEnd)}${rowOf(Math.max(1, used) - 1) + 1}`, horizontalCentered: true, margins: { left: 0.25, right: 0.25, top: 0.3, bottom: 0.4, header: 0.1, footer: 0.2 } }
   ws.headerFooter = { oddFooter: `&L${DOC_DEFAULTS.docNo}  Rev ${DOC_DEFAULTS.rev}  ${DOC_DEFAULTS.effective}&RPage &P of &N` }
-  return { H, lastRow, g0, gEnd, helperRange: range }
+  return { H, lastRow, g0, gEnd, helperRange: range, rowOf, IN }
 }
 
 /** A form sheet: SAR header, title, label | value rows (value = a formula or a yellow input cell), footer bar. */
@@ -347,7 +364,7 @@ export function addForms(wb: ExcelJS.Workbook, g: ReturnType<typeof addGantt>, a
     { label: 'Activity Progress – Planned', formula: `IFERROR(${gv('J', 0)},"")`, nf: '0%' },
     { label: 'Activity Progress – Actual', formula: `IFERROR(${gv('J', 1)},"")`, nf: '0%' },
     { label: 'Delay', formula: `IFERROR(IF(${gv('L', 1)}>0.1,TEXT(${gv('L', 1)},"0.0")&" h behind plan (planned finish "&TEXT(${gv('H', 0)},"dd-mmm hh:mm")&", forecast "&TEXT(${gv('H', 1)},"dd-mmm hh:mm")&")","no delay at the moment"),"")` },
-    { label: 'Cause', formula: `IFERROR(IF(INDEX(Plan!$N:$N,${m})="","— (pick it in the Plan sheet, column Delay cause)",INDEX(Plan!$N:$N,${m})),"")` },
+    { label: 'Cause', formula: `IFERROR(IF(INDEX(Plan!$S:$S,${m})="","— (pick it in the Gantt sheet, column Delay cause, right of the chart)",INDEX(Plan!$S:$S,${m})),"")` },
     { label: 'Impact / Milestone', input: true },
     { label: 'Original Handback', formula: 'Project!$B$11', nf: DT },
     // the forecast finish of the culvert (when its work will really be done), not of this one activity
@@ -370,7 +387,7 @@ export function addForms(wb: ExcelJS.Workbook, g: ReturnType<typeof addGantt>, a
     { label: 'Project / Location', formula: `${PX}&"  —  Culvert "&IFERROR(INDEX(Locations!$J$2:$J$60,MATCH(${cs},Locations!$A$2:$A$60,0)),${cs})` },
     { label: 'Current Status', formula: levelC },
     { label: 'Buffer to hand-back', formula: `IF(${known},${buf},"")`, nf: '0.0" h"' },
-    { label: 'Delay / Root Cause', formula: `COUNTIFS(${R(2)},${cs},${R(H.VAR)},">0.1")&" activity(ies) behind plan; worst "&TEXT(${mx(H.VAR, 'MAXIFS')},"0.0")&" h"&IFERROR(" — "&INDEX(Plan!$N:$N,MATCH(1,INDEX((Plan!$A$2:$A$${PLAN_FIRST + acts + 40}=${cs})*(Plan!$N$2:$N$${PLAN_FIRST + acts + 40}<>""),0),0)+1),"")` },
+    { label: 'Delay / Root Cause', formula: `COUNTIFS(${R(2)},${cs},${R(H.VAR)},">0.1")&" activity(ies) behind plan; worst "&TEXT(${mx(H.VAR, 'MAXIFS')},"0.0")&" h"&IFERROR(" — "&INDEX(Plan!$S:$S,MATCH(1,INDEX((Plan!$A$2:$A$${PLAN_FIRST + acts + 40}=${cs})*(Plan!$N$2:$N$${PLAN_FIRST + acts + 40}<>""),0),0)+1),"")` },
     { label: 'Remaining Activities', formula: `COUNTIFS(${R(2)},${cs},${R(H.W)},">0",${R(H.AP)},"<1")&" activities not complete"` },
     { label: 'Critical Path', input: true },
     { label: 'Recovery Measures', input: true, height: 58 },
