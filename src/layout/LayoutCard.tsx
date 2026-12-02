@@ -71,12 +71,8 @@ export function LayoutCard({ layout }: { layout: SiteLayout }) {
         </g>
       ))}
 
-      {/* flow arrow */}
-      <g stroke={C.black} fill={C.black}>
-        <line x1={60} x2={152} y1={H - CAP - 22} y2={H - CAP - 22} strokeWidth={1.5} />
-        <polygon points={`158,${H - CAP - 22} 150,${H - CAP - 26} 150,${H - CAP - 18}`} />
-      </g>
-      <text x={106} y={H - CAP - 26} textAnchor="middle" fontSize={7} fontWeight={700} fill={C.black}>FLOW</text>
+      {/* trains run both ways on the track: a label, no arrow */}
+      <text x={W / 2} y={H - CAP - 12} textAnchor="middle" fontSize={7} fontWeight={700} letterSpacing={1} fill={C.black}>TRAIN MOVEMENT</text>
 
       {/* caption bar */}
       <rect y={H - CAP} width={W} height={CAP} fill={C.black} />
