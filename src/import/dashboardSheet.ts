@@ -8,7 +8,7 @@ import { SAR_LOGO_RATIO, sarLogoBytes } from '../brand/logo'
 import type { CardsImage } from '../export/siteLayouts'
 import { box, cfFill, center, font, solid } from '../export/styles'
 import type { SiteLayout } from '../layout/parse'
-import { TRACK_H, TRACK_BAND, TRACK_LEGEND, TRACK_W } from '../layout/trackPlan'
+import { TRACK_BAND, TRACK_H, TRACK_LEGEND, TRACK_W } from '../layout/trackPlan'
 import { DOC_DEFAULTS } from '../protocol/docControl'
 import { LEVELS, LEVEL_INFO } from '../protocol/status'
 import { colName, G_FIRST } from './trackerSheets'
@@ -60,23 +60,22 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
   ws.getRow(6).height = 28
 
   // the culverts
-  // the track movement plan (TSO / CRCC railway equipment), four phases, above the table; the table starts on the next printed page
+  // the site plan (Hofuf / Riyadh, Main Lines 1 and 3, stations and turnouts, the culverts side by side) above the table; the table starts on the next printed page
   let HR = 8
   if (trackPlan) {
     const px = 0.75 // an image pixel in points
     ws.getRow(7).height = 8
     ws.mergeCells(8, 1, 8, N)
-    const th = ws.getCell(8, 1); th.value = 'TRACK MOVEMENT PLAN  –  TSO / CRCC railway equipment'; th.font = font('#FFFFFF', 11, true); th.fill = solid(INK); th.alignment = { vertical: 'middle', indent: 1 }
+    const th = ws.getCell(8, 1); th.value = 'SITE PLAN  –  SHUTDOWN LOCATIONS'; th.font = font('#FFFFFF', 11, true); th.fill = solid(INK); th.alignment = { vertical: 'middle', indent: 1 }
     ws.getRow(8).height = 22
     const totalW = widths.reduce((a, b) => a + b, 0) * 7 + N * 5 // the table's width in pixels (about): the picture is stretched to it
     const w = totalW, sc = w / TRACK_W
-    for (let k = 0; k < 4; k++) ws.getRow(9 + k).height = TRACK_BAND * px * sc
-    ws.getRow(13).height = TRACK_LEGEND * px * sc
+    ws.getRow(9).height = TRACK_BAND * px * sc
+    ws.getRow(10).height = TRACK_LEGEND * px * sc
     ws.addImage(wb.addImage({ buffer: trackPlan.data as unknown as ExcelJS.Buffer, extension: 'png' }), { tl: { col: 0, row: 8 }, ext: { width: w, height: Math.round((w * TRACK_H) / TRACK_W) } })
-    ws.getRow(13).addPageBreak()
-    ws.getRow(14).height = 8
-    HR = 15
-    ws.getRow(HR - 1).height = 8
+    ws.getRow(10).addPageBreak()
+    ws.getRow(11).height = 8
+    HR = 12
   }
   const head = ['Culvert', 'Chainage', 'Lines', 'Cells', 'Approx Dimensions W x H x L* (m)', 'Plan start', 'Plan finish', 'Forecast finish', 'Planned %', 'Actual %', 'Var (pts)', 'SAR level', 'Site layout']
   head.forEach((h, i) => { const c = ws.getCell(HR, i + 1); c.value = h; c.fill = solid(TEAL); c.font = font('#FFFFFF', 10, true); c.alignment = center; c.border = box })
