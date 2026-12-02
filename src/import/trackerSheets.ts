@@ -10,7 +10,6 @@ import ExcelJS from 'exceljs'
 import { SAR_LOGO_RATIO, sarLogoBytes } from '../brand/logo'
 import type { CardsImage } from '../export/siteLayouts'
 import { box, cfFill, center, font, solid } from '../export/styles'
-import { DOC_DEFAULTS } from '../protocol/docControl'
 import { DELAY_CAUSES } from '../protocol/lists'
 import { LEVELS, LEVEL_INFO } from '../protocol/status'
 
@@ -60,8 +59,8 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
   ws.getRow(1).height = 20; ws.getRow(2).height = 20
   const logo = wb.addImage({ buffer: sarLogoBytes() as unknown as ExcelJS.Buffer, extension: 'png' })
   // the logo flush right, at the end of the printed width (the last 14 hour columns are 24 px wide each)
-  const lgW = 320, lgCols = 14, lgPx = 24
-  ws.addImage(logo, { tl: { nativeCol: gEnd - lgCols, nativeColOff: (lgCols * lgPx - lgW - 14) * 9525, nativeRow: 0, nativeRowOff: 4 * 9525 } as never, ext: { width: lgW, height: Math.round(lgW / SAR_LOGO_RATIO) } })
+  const lgW = 300, lgCols = 14, lgPx = 24
+  ws.addImage(logo, { tl: { nativeCol: gEnd - lgCols, nativeColOff: (lgCols * lgPx - lgW - 24) * 9525, nativeRow: 0, nativeRowOff: 4 * 9525 } as never, ext: { width: lgW, height: Math.round(lgW / SAR_LOGO_RATIO) } })
   ws.mergeCells(3, 1, 3, gEnd)
   const t = ws.getCell(3, 1)
   t.value = { formula: '"SHUTDOWN TRACKER  –  PLAN vs ACTUAL / FORECAST     "&Project!$B$4' }
@@ -114,8 +113,16 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
   ws.getRow(6).height = 18
 
   // ---- two rows per activity: Plan, Actual / Forecast ----
+  // row height that makes one culvert fill an A4 landscape page (the page is scaled to the width of the paper; this uses the height too)
+  const sizes = blocks.map((b, i) => (i + 1 < blocks.length ? blocks[i + 1].start : Math.max(used, b.start + 1)) - b.start)
+  const maxActs = Math.max(1, ...sizes)
+  const pxOf = (w: number) => w * 7 + 5
+  const widthPt = (widths.reduce((sum, w, i) => ([1, 3, 4, 6, 7].includes(i) ? sum : sum + pxOf(w)), 0) + hours * pxOf(2.7)) * 0.75
+  const fixedPt = 40 + 26 + 22 + 33 + 41 // header rows + one culvert header
+  const rowH = Math.max(14, Math.min(26, (widthPt * (545 / 805) * 0.97 - fixedPt) / (2 * maxActs)))
   for (let i = 0; i < acts; i++) {
     const r = PLAN_FIRST + i, g1 = rowOf(i), g2 = g1 + 1
+    ws.getRow(g1).height = rowH; ws.getRow(g2).height = rowH
     const P = (col: string) => `Plan!$${col}${r}`
     const zebra = i % 2 ? '#F2F8F9' : '#FFFFFF'
     for (let c = 1; c <= 12; c++) for (const g of [g1, g2]) { const x = ws.getCell(g, c); x.fill = solid(zebra); x.border = box; x.font = font(INK, 9) }
@@ -257,7 +264,7 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
   })
   for (const c of lvlCells) lvl(c, `$${c.replace(/(\d+)/, '$$$1')}`)
   ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:6', printArea: `A1:${L(gEnd)}${rowOf(Math.max(1, used) - 1) + 1}`, horizontalCentered: true, margins: { left: 0.25, right: 0.25, top: 0.3, bottom: 0.4, header: 0.1, footer: 0.2 } }
-  ws.headerFooter = { oddFooter: `&L${DOC_DEFAULTS.docNo}  Rev ${DOC_DEFAULTS.rev}  ${DOC_DEFAULTS.effective}&RPage &P of &N` }
+  ws.headerFooter = { oddFooter: '&RPage &P of &N' }
   return { H, lastRow, g0, gEnd, helperRange: range, rowOf, IN }
 }
 
@@ -299,7 +306,7 @@ function form(wb: ExcelJS.Workbook, name: string, title: string, rows: { label: 
   lg.value = 'Yellow cells: to be filled in by the contractor.   White / grey cells: calculated from the Plan sheet.'
   lg.font = font('#6B7B80', 8); lg.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
   ws.pageSetup = { orientation: 'portrait', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 1, horizontalCentered: true, margins: { left: 0.5, right: 0.5, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 } }
-  ws.headerFooter = { oddFooter: `&L${DOC_DEFAULTS.docNo}  Rev ${DOC_DEFAULTS.rev}  ${DOC_DEFAULTS.effective}&RPage &P of &N` }
+  ws.headerFooter = { oddFooter: '&RPage &P of &N' }
   return { ws, rowOf, next: r }
 }
 

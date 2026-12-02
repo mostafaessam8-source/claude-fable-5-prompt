@@ -4,7 +4,7 @@ import { tk } from './parse'
 /**
  * The site plan of the shutdown for the dashboard: one strip with the landmarks only, in SAR style. Hofuf on the left, Riyadh on the right,
  * Main Line 1 and Main Line 3, Station 33 and Station 35 with their turnouts and the culverts side by side, in chainage order.
- * Pure (an SVG string); schematic, not to scale.
+ * Pure (an SVG string).
  */
 export const TRACK_W = 1200, TRACK_BAND = 196, TRACK_LEGEND = 30
 export const TRACK_H = TRACK_BAND + TRACK_LEGEND
@@ -55,7 +55,6 @@ export function trackPlanSvg(layouts: SiteLayout[]) {
     `<rect x="250" y="${ly + 8}" width="22" height="15" rx="2" fill="none" stroke="${TEAL}" stroke-width="1.6"/>`, t(278, ly + 20, 'Station', 11),
     pt(356, ly + 15), t(368, ly + 20, 'Turnout', 11),
     `<line x1="440" x2="470" y1="${ly + 15}" y2="${ly + 15}" stroke="${INK}" stroke-width="2"/>`, t(478, ly + 20, 'Main Line 1 / Main Line 3', 11),
-    t(TRACK_W - 14, ly + 20, 'Site plan – schematic, not to scale', 10, GREY, 400, 'end'),
   ]
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${TRACK_W}" height="${TRACK_H}" viewBox="0 0 ${TRACK_W} ${TRACK_H}" font-family="Calibri, Inter, sans-serif"><rect width="${TRACK_W}" height="${TRACK_H}" fill="#fff"/>${g.join('')}${legend.join('')}</svg>`
   return { svg, width: TRACK_W, height: TRACK_H }
