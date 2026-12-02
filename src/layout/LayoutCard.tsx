@@ -15,7 +15,7 @@ export function LayoutCard({ layout }: { layout: SiteLayout }) {
   const bandGap = tracks.length === 1 ? 0 : tracks.length === 2 ? 4 : 3
   const trackTop = 94 - (tracks.length * bandH + (tracks.length - 1) * bandGap) / 2
   const left = layout.cells != null ? `${layout.cells} ${unit(layout.kind, layout.cells)}`.toUpperCase() : `${pipe ? 'PIPES' : 'CELLS'}: -`
-  const lenText = layout.length ? `  ·  L ${layout.length}`.toUpperCase() : ''
+  const lenText = layout.length ? (/\dx\d|\d\s*x\s*\d/i.test(layout.length) ? `  ·  ${layout.length} m` : `  ·  L ${layout.length}`).toUpperCase() : ''
   const right = [layout.otmp, layout.station].filter(Boolean).join(' – ')
   return (
     <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block', background: C.tint1 }} role="img"

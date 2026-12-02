@@ -22,7 +22,7 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
   ws.views = [{ showGridLines: false }]
   const R = (c: number) => `Gantt!$${colName(c)}$${G_FIRST}:$${colName(c)}$${lastRow}`
   const cb = R(2), w = R(H.W), pp = R(H.PP), ap = R(H.AP), fen = R(H.FEN), pf = R(H.PF), vr = R(H.VAR)
-  const widths = [10, 17, 20, 11, 9, 15, 15, 15, 10, 10, 10, 12, 27]
+  const widths = [10, 17, 20, 11, 22, 15, 15, 15, 10, 10, 10, 12, 27]
   widths.forEach((x, i) => { ws.getColumn(i + 1).width = x })
   const N = widths.length
 
@@ -78,9 +78,10 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
     HR = 15
     ws.getRow(HR - 1).height = 8
   }
-  const head = ['Culvert', 'Chainage', 'Lines', 'Cells', 'Length', 'Plan start', 'Plan finish', 'Forecast finish', 'Planned %', 'Actual %', 'Var (pts)', 'SAR level', 'Site layout']
+  const head = ['Culvert', 'Chainage', 'Lines', 'Cells', 'Approx Dimensions W x H x L* (m)', 'Plan start', 'Plan finish', 'Forecast finish', 'Planned %', 'Actual %', 'Var (pts)', 'SAR level', 'Site layout']
   head.forEach((h, i) => { const c = ws.getCell(HR, i + 1); c.value = h; c.fill = solid(TEAL); c.font = font('#FFFFFF', 10, true); c.alignment = center; c.border = box })
-  ws.getRow(HR).height = 24
+  ws.getRow(HR).height = 34
+  for (let c = 1; c <= head.length; c++) ws.getCell(HR, c).alignment = { ...center, wrapText: true }
   const first = HR + 1
   const n = Math.max(1, culverts.length)
   for (let i = 0; i < n; i++) {
@@ -120,6 +121,9 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
     }
   }
   const lastCulvert = first + n - 1
+  const fn = ws.getCell(lastCulvert + 1, 1); ws.mergeCells(lastCulvert + 1, 1, lastCulvert + 1, N)
+  fn.value = '* W = overall width, H = overall height, L = culvert length (headwall to headwall), in metres, from the structural drawings (SAR-CRP-STR-IFC-401).'
+  fn.font = font('#6B7B80', 8); fn.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
   const lvl = LEVELS.map((l, i) => ({ type: 'expression' as const, priority: 1 + i, formulae: [`$L${first}="${LEVEL_INFO[l].label}"`], style: { fill: cfFill(LEVEL_INFO[l].bg), font: { bold: true, color: { argb: 'FF' + LEVEL_INFO[l].fg.replace('#', '').toUpperCase() } } } }))
   ws.addConditionalFormatting({ ref: `L${first}:L${lastCulvert}`, rules: lvl })
   ws.addConditionalFormatting({ ref: 'B6:D6', rules: LEVELS.map((l, i) => ({ type: 'expression' as const, priority: 10 + i, formulae: [`$C$6="${LEVEL_INFO[l].label}"`], style: { fill: cfFill(LEVEL_INFO[l].bg), font: { bold: true, color: { argb: 'FF' + LEVEL_INFO[l].fg.replace('#', '').toUpperCase() } } } })) })
