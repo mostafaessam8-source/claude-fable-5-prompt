@@ -33,7 +33,7 @@ interface Opts { hours: number; acts: number; /** how many activity rows have da
 
 /** The Gantt column a cell of the helper block lives in. */
 const helper = (hours: number) => {
-  const h0 = 13 + hours + 2
+  const h0 = 13 + hours + 5
   return { AS: h0, AE: h0 + 1, FS: h0 + 2, FE: h0 + 3, W: h0 + 4, AP: h0 + 5, PP: h0 + 6, VAR: h0 + 7, FEN: h0 + 8, PF: h0 + 9, OV: h0 + 10, FIRST: h0 + 11, TOK: h0 + 12, REF: h0 + 13, REL: h0 + 14, PR: h0 + 15, PCAR: h0 + 16, GAP: h0 + 17, PGR: h0 + 18 }
 }
 
@@ -66,8 +66,18 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
 
   const lab = (r: number, c1: number, c2: number, v: string) => { if (c2 > c1) ws.mergeCells(r, c1, r, c2); const x = ws.getCell(r, c1); x.value = v; x.font = font(TEAL, 9, true); x.alignment = { vertical: 'middle', horizontal: 'right' } }
   const val = (r: number, c1: number, c2: number, f: string, nf?: string) => { if (c2 > c1) ws.mergeCells(r, c1, r, c2); const x = ws.getCell(r, c1); x.value = { formula: f }; x.font = font(INK, 10, true); x.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }; x.fill = solid('#E6F1F4'); if (nf) x.numFmt = nf }
+  // the update cell: outside the print area (right of the Gantt). Type the date and time of the update there; empty = automatic (now, kept inside the possession)
+  const uc = gEnd + 3, ucL = L(uc)
+  ws.getColumn(gEnd + 2).width = 16; ws.getColumn(uc).width = 22
+  const ul = ws.getCell(4, gEnd + 2); ul.value = 'UPDATE TIME ▸'; ul.font = font(TEAL, 9, true); ul.alignment = { vertical: 'middle', horizontal: 'right' }
+  const ui = ws.getCell(4, uc); ui.fill = solid('#FFF2CC'); ui.border = box; ui.numFmt = 'dd-mmm-yyyy hh:mm'; ui.font = font(INK, 10, true); ui.alignment = { vertical: 'middle', horizontal: 'center' }
+  ui.dataValidation = { type: 'date', operator: 'greaterThan', allowBlank: true, formulae: [36526], showErrorMessage: true, errorTitle: 'Update time', error: 'Type a date and time, e.g. 04-Dec-2026 14:30 (leave empty for the current time).' }
+  const un = ws.getCell(5, gEnd + 2); ws.mergeCells(5, gEnd + 2, 6, uc)
+  un.value = 'Type the date and time of this update in the yellow cell above (empty = now). This area is not printed.'; un.font = font('#6B7B80', 8); un.alignment = { wrapText: true, vertical: 'top', horizontal: 'left' }
   lab(4, 1, 2, 'REPORT TIME')
-  val(4, 3, 3, 'IF(Project!$B$12<>"",Project!$B$12,IF(NOW()<Project!$B$10,Project!$B$10,MIN(NOW(),Project!$B$11)))', 'ddd dd-mmm-yyyy hh:mm')
+  ws.getCell(4, 1).value = { text: 'REPORT TIME ▸', hyperlink: `#Gantt!${ucL}4` } as ExcelJS.CellValue
+  ws.getCell(4, 1).font = font(TEAL, 9, true); ws.getCell(4, 1).alignment = { vertical: 'middle', horizontal: 'right' }
+  val(4, 3, 3, `IF($${ucL}$4<>"",$${ucL}$4,IF(Project!$B$12<>"",Project!$B$12,IF(NOW()<Project!$B$10,Project!$B$10,MIN(NOW(),Project!$B$11))))`, 'ddd dd-mmm-yyyy hh:mm')
   const CUT = '$C$4'
   lab(4, 4, 4, 'SAR LEVEL')
   const range = (c: number) => `$${L(c)}$${G_FIRST}:$${L(c)}$${lastRow}`
