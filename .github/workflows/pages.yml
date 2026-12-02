@@ -90,6 +90,9 @@ jobs:
       # SAR Team Supervision Plan (Dec 2026): a single static page, published under its own file name at /SAR_Supervision_Plan_Dec2026.html
       - name: Add the SAR Supervision Plan page
         run: cp docs/SAR_Supervision_Plan_Dec2026.html dist/SAR_Supervision_Plan_Dec2026.html
+      # SAR Communication Matrix (Dec 2026 shutdown): a single static page, published under its own file name
+      - name: Add the SAR Communication Matrix page
+        run: cp docs/SAR_Communication_Matrix_Dec2026.html dist/SAR_Communication_Matrix_Dec2026.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
