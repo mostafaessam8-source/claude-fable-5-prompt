@@ -30,9 +30,11 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
   ws.mergeCells(1, 1, 1, 9); ws.getCell(1, 1).value = { formula: '"Function: "&Project!$B$13&"      Department: "&Project!$B$14' }; ws.getCell(1, 1).font = font(INK, 9, true)
   ws.getRow(1).height = 22; ws.getRow(2).height = 20
   const logo = wb.addImage({ buffer: sarLogoBytes() as unknown as ExcelJS.Buffer, extension: 'png' })
-  // the logo flush right: it sits in the last two columns, ending at the right edge of the table
-  const lgW = 320, colPx = (i: number) => Math.round(widths[i] * 7 + 5)
-  ws.addImage(logo, { tl: { nativeCol: N - 2, nativeColOff: Math.max(0, colPx(N - 2) + colPx(N - 1) - lgW) * 9525, nativeRow: 0, nativeRowOff: 4 * 9525 } as never, ext: { width: lgW, height: Math.round(lgW / SAR_LOGO_RATIO) } })
+  // the logo at the right end of the table
+  const lgW = 300, colPx = (i: number) => Math.round(widths[i] * 7)
+  let lgFrom = N - 1, lgSpan = colPx(N - 1)
+  while (lgSpan < lgW + 8 && lgFrom > 0) { lgFrom--; lgSpan += colPx(lgFrom) }
+  ws.addImage(logo, { tl: { nativeCol: lgFrom, nativeColOff: Math.max(0, lgSpan - lgW - 8) * 9525, nativeRow: 0, nativeRowOff: 4 * 9525 } as never, ext: { width: lgW, height: Math.round(lgW / SAR_LOGO_RATIO) } })
   ws.mergeCells(3, 1, 3, N)
   const t = ws.getCell(3, 1)
   t.value = { formula: '"CULVERT PROGRESS SUMMARY   –   "&Project!$B$4&"   ·   "&TEXT(Project!$B$10,"dd-mmm-yyyy")&"  →  "&TEXT(Project!$B$11,"dd-mmm-yyyy")' }

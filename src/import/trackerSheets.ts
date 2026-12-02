@@ -58,9 +58,9 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
   ws.mergeCells(1, 1, 1, 12); ws.getCell(1, 1).value = { formula: '"Function: "&Project!$B$13&"      Department: "&Project!$B$14' }; ws.getCell(1, 1).font = font(INK, 9, true)
   ws.getRow(1).height = 20; ws.getRow(2).height = 20
   const logo = wb.addImage({ buffer: sarLogoBytes() as unknown as ExcelJS.Buffer, extension: 'png' })
-  // the logo flush right, at the end of the printed width (the last 14 hour columns are 24 px wide each)
-  const lgW = 300, lgCols = 14, lgPx = 24
-  ws.addImage(logo, { tl: { nativeCol: gEnd - lgCols, nativeColOff: (lgCols * lgPx - lgW - 24) * 9525, nativeRow: 0, nativeRowOff: 4 * 9525 } as never, ext: { width: lgW, height: Math.round(lgW / SAR_LOGO_RATIO) } })
+  // the logo at the right end of the printed width, always inside the print area
+  const lgW = 300, lgCols = 16 // 16 hour columns are at least 304 px wide
+  ws.addImage(logo, { tl: { nativeCol: gEnd - lgCols, nativeColOff: 0, nativeRow: 0, nativeRowOff: 4 * 9525 } as never, ext: { width: lgW, height: Math.round(lgW / SAR_LOGO_RATIO) } })
   ws.mergeCells(3, 1, 3, gEnd)
   const t = ws.getCell(3, 1)
   t.value = { formula: '"SHUTDOWN TRACKER  –  PLAN vs ACTUAL / FORECAST     "&Project!$B$4' }
@@ -116,10 +116,9 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
   // row height that makes one culvert fill an A4 landscape page (the page is scaled to the width of the paper; this uses the height too)
   const sizes = blocks.map((b, i) => (i + 1 < blocks.length ? blocks[i + 1].start : Math.max(used, b.start + 1)) - b.start)
   const maxActs = Math.max(1, ...sizes)
-  const pxOf = (w: number) => w * 7 + 5
-  const widthPt = (widths.reduce((sum, w, i) => ([1, 3, 4, 6, 7].includes(i) ? sum : sum + pxOf(w)), 0) + hours * pxOf(2.7)) * 0.75
+  const widthPt = (widths.reduce((sum, w, i) => ([1, 3, 4, 6, 7].includes(i) ? sum : sum + w * 7), 0) + hours * 19) * 0.75 // narrowest case: the page is then scaled the least
   const fixedPt = 40 + 26 + 22 + 33 + 41 // header rows + one culvert header
-  const rowH = Math.max(14, Math.min(26, (widthPt * (545 / 805) * 0.97 - fixedPt) / (2 * maxActs)))
+  const rowH = Math.max(12, Math.min(20, (widthPt * (545 / 805) * 0.91 - fixedPt) / (2 * maxActs)))
   for (let i = 0; i < acts; i++) {
     const r = PLAN_FIRST + i, g1 = rowOf(i), g2 = g1 + 1
     ws.getRow(g1).height = rowH; ws.getRow(g2).height = rowH
@@ -277,7 +276,7 @@ function form(wb: ExcelJS.Workbook, name: string, title: string, rows: { label: 
   for (const c of ['A1']) ws.getCell(c).alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
   const logo = wb.addImage({ buffer: sarLogoBytes() as unknown as ExcelJS.Buffer, extension: 'png' })
   const lw = 260
-  ws.addImage(logo, { tl: { nativeCol: 1, nativeColOff: Math.round((78 * 7 + 5 - lw - 6) * 9525), nativeRow: 0, nativeRowOff: 4 * 9525 } as never, ext: { width: lw, height: Math.round(lw / SAR_LOGO_RATIO) } })
+  ws.addImage(logo, { tl: { nativeCol: 1, nativeColOff: Math.round((78 * 7 - lw - 8) * 9525), nativeRow: 0, nativeRowOff: 4 * 9525 } as never, ext: { width: lw, height: Math.round(lw / SAR_LOGO_RATIO) } })
   ws.getRow(1).height = 24; ws.getRow(2).height = 6; ws.getRow(3).height = 6
   // title bar
   ws.mergeCells('A4:B4'); const t = ws.getCell('A4'); t.value = title; t.font = font('#FFFFFF', 14, true); t.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
