@@ -49,12 +49,12 @@ describe('SAR plan template', () => {
     const ExcelJS = (await import('exceljs')).default
     const wb = new ExcelJS.Workbook()
     await wb.xlsx.load((await buildPlanTemplate()) as unknown as ArrayBuffer)
-    expect(wb.worksheets.map((w) => w.name)).toEqual(['Dashboard', 'Gantt', 'Status Update', 'Delay Notification', 'Recovery Plan', 'Project', 'Locations', 'Plan', 'Lists'])
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['Dashboard', 'Gantt', 'Status Update', 'Shutdown Delay', 'Project', 'Locations', 'Plan', 'Lists'])
     const f = (ws: string, a: string) => (wb.getWorksheet(ws)!.getCell(a).value as { formula?: string }).formula
     expect(f('Gantt', 'C4')).toMatch(/NOW\(\)/)
     expect(f('Gantt', 'G9')).toMatch(/Plan!/) // row 7 is the culvert's header block, its first activity starts under it
     expect(f('Status Update', 'B9')).toMatch(/SUMPRODUCT/)
-    expect(wb.getWorksheet('Delay Notification')!.getCell('B6').value).toBe('C290-01')
+    expect(wb.getWorksheet('Shutdown Delay')!.getCell('B6').value).toMatch(/Culvert C290/)
     for (const w of wb.worksheets) expect(w.pageSetup.paperSize).toBe(9) // every sheet prints on A4
     expect(wb.getWorksheet('Gantt')!.pageSetup.fitToWidth).toBe(1)
   }, 60000)

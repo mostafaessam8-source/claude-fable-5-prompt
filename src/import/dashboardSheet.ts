@@ -28,8 +28,7 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
 
   // document header, title
   ws.mergeCells(1, 1, 1, 9); ws.getCell(1, 1).value = { formula: '"Function: "&Project!$B$13&"      Department: "&Project!$B$14' }; ws.getCell(1, 1).font = font(INK, 9, true)
-  ws.mergeCells(2, 1, 2, 9); ws.getCell(2, 1).value = { formula: '"Document Title: "&Project!$B$15' }; ws.getCell(2, 1).font = font(INK, 9)
-  ws.getRow(1).height = 22; ws.getRow(2).height = 22
+  ws.getRow(1).height = 22; ws.getRow(2).height = 8
   const logo = wb.addImage({ buffer: sarLogoBytes() as unknown as ExcelJS.Buffer, extension: 'png' })
   ws.addImage(logo, { tl: { col: N - 3.2, row: 0.1 }, ext: { width: 200, height: Math.round(200 / SAR_LOGO_RATIO) } })
   ws.mergeCells(3, 1, 3, N)
@@ -45,9 +44,8 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
     ['ACTUAL', `IF(SUM(${w})=0,"",SUMPRODUCT(${w},${ap})/SUM(${w}))`, '0.0%'],
     ['FORECAST FINISH', `IF(SUM(${w})=0,"",MAX(${fen}))`, DT],
     ['HAND-BACK', 'Project!$B$11', DT],
-    ['BUFFER (h)', 'Gantt!$H$4', '0.0'],
   ]
-  const spans = [[1, 2], [3, 4], [5, 5], [6, 6], [7, 8], [9, 10], [11, 12]]
+  const spans = [[1, 2], [3, 4], [5, 5], [6, 6], [7, 8], [9, 10]]
   strip.forEach(([label, f, nf], i) => {
     const [c1, c2] = spans[i]
     if (c2 > c1) { ws.mergeCells(5, c1, 5, c2); ws.mergeCells(6, c1, 6, c2) }
@@ -77,7 +75,7 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
     ws.getRow(11).height = 8
     HR = 12
   }
-  const head = ['Culvert', 'Chainage', 'Lines', 'Cells', 'Approx Dimensions W x H x L* (m)', 'Plan start', 'Plan finish', 'Forecast finish', 'Planned %', 'Actual %', 'Var (pts)', 'SAR level', 'Site layout']
+  const head = ['Culvert', 'Chainage', 'Lines', 'Cells', 'Approx Dimensions W x H x L* (m)', 'Plan start', 'Plan finish', 'Forecast finish', 'Planned %', 'Actual %', 'Var %', 'SAR level', 'Site layout']
   head.forEach((h, i) => { const c = ws.getCell(HR, i + 1); c.value = h; c.fill = solid(TEAL); c.font = font('#FFFFFF', 10, true); c.alignment = center; c.border = box })
   ws.getRow(HR).height = 34
   for (let c = 1; c <= head.length; c++) ws.getCell(HR, c).alignment = { ...center, wrapText: true }
@@ -100,7 +98,7 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
       [8, `IF(${wsum}=0,"",${mx(fen, 'MAXIFS')})`, DT],
       [9, `IF(${wsum}=0,"",SUMPRODUCT((${cb}=${code})*${w}*${pp})/${wsum})`, '0%'],
       [10, `IF(${wsum}=0,"",SUMPRODUCT((${cb}=${code})*${w}*${ap})/${wsum})`, '0%'],
-      [11, `IF(${wsum}=0,"",(J${r}-I${r})*100)`, '+0;-0;0'],
+      [11, `IF(${wsum}=0,"",(J${r}-I${r}))`, '+0.0%;-0.0%;0.0%'],
       [12, `IF(${wsum}=0,"",IF(${buf}<0,"RED",IF(Gantt!$C$4<=Project!$B$10,"GREEN",IF(${mx(fen, 'MAXIFS')}>${mx(pf, 'MAXIFS')}+0.1/24,"ORANGE",IF(OR(${buf}<2,${mx(vr, 'MAXIFS')}>0.1),"YELLOW","GREEN")))))`],
       [3, `IF(Locations!$A$${k}="","",Locations!$F$${k})`],
     ]
