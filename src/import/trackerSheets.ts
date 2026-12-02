@@ -302,16 +302,6 @@ function form(wb: ExcelJS.Workbook, name: string, title: string, rows: { label: 
 }
 
 const FREQ = (levelCell: string) => `CHOOSE(MATCH(${levelCell},{"GREEN","YELLOW","ORANGE","RED"},0),2/24,1/24,1/24,0.5/24)`
-const levelBlock = (ws: ExcelJS.Worksheet, row: number) => {
-  ;['Status', 'Trigger', 'Minimum requirement'].forEach((h, i) => { const c = ws.getCell(row, i === 2 ? 2 : i + 1); c.value = h; c.fill = solid(TEAL); c.font = font('#FFFFFF', 10, true); c.border = box })
-  ws.getCell(row, 2).value = 'Trigger  ·  minimum requirement'
-  LEVELS.forEach((l, i) => {
-    const a = ws.getCell(row + 1 + i, 1), b = ws.getCell(row + 1 + i, 2)
-    a.value = LEVEL_INFO[l].label; a.fill = solid(LEVEL_INFO[l].bg); a.font = font(LEVEL_INFO[l].fg, 10, true); a.border = box
-    b.value = `${LEVEL_INFO[l].trigger}  ·  ${LEVEL_INFO[l].requirement}`; b.border = box; b.font = font(INK, 10)
-  })
-}
-
 export function addForms(wb: ExcelJS.Workbook, g: ReturnType<typeof addGantt>, acts: number, defaults: { code: string; label: string }) {
   const { H, lastRow } = g
   const R = (c: number) => `Gantt!$${colName(c)}$${G_FIRST}:$${colName(c)}$${lastRow}`
@@ -338,9 +328,6 @@ export function addForms(wb: ExcelJS.Workbook, g: ReturnType<typeof addGantt>, a
     { label: 'Status: Green / Yellow / Orange / Red', formula: `IF(${level}="","",${level}&"  ·  "&IF(MAX(${R(H.VAR)})>0.1,TEXT(MAX(${R(H.VAR)}),"0.0")&" h behind plan",IF(MIN(${R(H.VAR)})<-0.1,TEXT(-MIN(${R(H.VAR)}),"0.0")&" h ahead of plan","on time")))` },
   ])
   lvlCF(d.ws, `B${d.rowOf['Status: Green / Yellow / Orange / Red']}`, `$B$${d.rowOf['Status: Green / Yellow / Orange / Red']}`)
-  levelBlock(d.ws, d.next + 1)
-  d.ws.getCell(d.next + 7, 1).value = 'Note: Shutdown Status Update Template requires modification in accordance with the specific shutdown locations and approval obtained from SAR.'
-  d.ws.getCell(d.next + 7, 1).font = font(INK, 9)
 
   // ---- Appendix C: Shutdown Delay Report: six rows; the culvert is picked in the Project / Location row, the rest is worked out in hidden rows ----
   const cs = '$B$12' // hidden row: the culvert code taken from the Project / Location row
