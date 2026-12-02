@@ -87,6 +87,9 @@ jobs:
       # The published copy carries no data: items stay in each user's browser, or in their own private repository (Cloud sync).
       - name: Add the SAR Daily Tracker
         run: python3 sar-daily-tracker/build_online.py dist/sar-daily-tracker
+      # SAR Team Supervision Plan (Dec 2026): a single static page, published under its own file name at /SAR_Supervision_Plan_Dec2026.html
+      - name: Add the SAR Supervision Plan page
+        run: cp docs/SAR_Supervision_Plan_Dec2026.html dist/SAR_Supervision_Plan_Dec2026.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
