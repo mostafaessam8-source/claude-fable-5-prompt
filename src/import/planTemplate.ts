@@ -5,6 +5,7 @@
  * Lists, and the blank protocol forms (Appendix B, C, D). `parsePlanTemplate` reads it back into a project.
  */
 import ExcelJS from 'exceljs'
+import JSZip from 'jszip'
 import { computeProject } from '../engine/schedule'
 import { composeName, composeScope, KINDS, tk, type CulvertKind, type SiteLayout } from '../layout/parse'
 import { lagToKeepStart, linksOf, splitDateTime } from '../links/edit'
@@ -26,7 +27,7 @@ const SHEETS = { project: 'Project', locations: 'Locations', plan: 'Plan', lists
 
 const PLAN_HEAD = ['Location', 'Ref', 'Activity', 'Line', 'Crew / Team', 'Equipment', 'Manpower (nos.)', 'Predecessors', 'Start', 'Finish', 'Duration (h)', 'Hold point / inspection', 'SAR attends (Yes/No)', 'Delay cause', 'Actual start', 'Actual finish', '% complete', 'Remarks']
 const PLAN_W = [10, 11, 46, 8, 14, 30, 11, 22, 17, 17, 10, 38, 11, 26, 17, 17, 10, 30]
-const LOC_HEAD = ['Code', 'Chainage', 'Type (cell / pipe)', 'Count', 'Length', 'Lines', 'OTMP / TSO', 'Station']
+const LOC_HEAD = ['Code', 'Chainage', 'Type (cell / pipe)', 'Count', 'Approx Dimensions W x H x L* (m)', 'Lines', 'OTMP / TSO', 'Station']
 const DT = 'dd-mmm-yyyy hh:mm'
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -83,7 +84,7 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
 
   // ---- Locations ----
   const ls = wb.addWorksheet(SHEETS.locations, { views: [{ state: 'frozen', ySplit: 1 }] })
-  ls.columns = LOC_HEAD.map((h, i) => ({ header: h, width: [10, 14, 16, 8, 10, 28, 22, 18][i] }))
+  ls.columns = LOC_HEAD.map((h, i) => ({ header: h, width: [10, 14, 16, 8, 26, 28, 22, 18][i] }))
   const lay: SiteLayout[] = layouts ?? [
     { code: 'C290', chainage: 'KM 338+866', cells: 1, kind: 'cell', length: '23 m', lines: 'Main Line 1 & Main Line 3', otmp: 'TSO', station: 'Station 29' },
     { code: 'C291', chainage: 'KM 339+790', cells: 3, kind: 'cell', length: '21 m', lines: 'Main Line 1 & Main Line 3', otmp: 'TSO', station: 'Station 29' },
@@ -145,8 +146,8 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
   // one header block (name, site layout card, figures) per culvert; the Gantt prints one culvert per page
   let at = 0
   const blocks: GanttBlock[] = project
-    ? project.locations.map((l, i) => { const b = { start: at, code: lay[i]?.code ?? '', title: `${(lay[i] ? composeName(tkLay(lay[i])) : l.name).toUpperCase()}${lay[i] && composeScope(lay[i]) ? `   ·   ${composeScope(lay[i])}` : ''}`, card: cards?.[i] }; at += l.activities.length; return b })
-    : [{ start: 0, code: lay[0]?.code ?? 'C290', title: `${composeName(tkLay(lay[0])).toUpperCase()}   ·   ${composeScope(lay[0])}`, card: cards?.[0] }]
+    ? project.locations.map((l, i) => { const b = { start: at, code: lay[i]?.code ?? '', title: `${(lay[i] ? composeName(tkLay(lay[i])) : l.name).toUpperCase()}${lay[i] && composeScope({ ...lay[i], length: '' }) ? `   ·   ${composeScope({ ...lay[i], length: '' })}` : ''}`, card: cards?.[i] }; at += l.activities.length; return b })
+    : [{ start: 0, code: lay[0]?.code ?? 'C290', title: `${composeName(tkLay(lay[0])).toUpperCase()}   ·   ${composeScope({ ...lay[0], length: '' })}`, card: cards?.[0] }]
   const g = addGantt(wb, { hours, acts, used, blocks })
   // the delay cause as typed on the Gantt (outside the print area) or, when empty, in this sheet: what the forms read
   pl.getColumn(19).width = 22
@@ -172,7 +173,11 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
     ;(w as unknown as { orderNo: number }).orderNo = i
     w.properties.tabColor = { argb: i < 5 ? 'FF00778B' : 'FF8A9AA0' }
   })
-  return new Uint8Array(await wb.xlsx.writeBuffer())
+  // ExcelJS writes print areas as $A1:$BI246; make every reference absolute so Excel and LibreOffice both keep the print area (the update columns right of the Gantt stay out of it)
+  const zip = await JSZip.loadAsync(await wb.xlsx.writeBuffer())
+  const wbx = await zip.file('xl/workbook.xml')!.async('string')
+  zip.file('xl/workbook.xml', wbx.replace(/(<definedName name="_xlnm\.Print_Area"[^>]*>)([^<]*)(<)/g, (_m, a: string, ref: string, c: string) => `${a}${ref.replace(/\$([A-Z]+)(\d+)/g, '$$$1$$$2')}${c}`))
+  return new Uint8Array(await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }))
 }
 
 /** Is this workbook the SAR plan template? (Its Project sheet carries the mark.) */
