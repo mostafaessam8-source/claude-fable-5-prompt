@@ -90,8 +90,6 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
   val(4, 5, 6, `IF(SUM(${range(H.W)})=0,"",IF($H$4<0,"RED",IF($C$4<=Project!$B$10,"GREEN",IF(MAX(${range(H.FEN)})>MAX(${range(H.PF)})+0.1/24,"ORANGE",IF(OR($H$4<2,MAX(${range(H.VAR)})>0.1),"YELLOW","GREEN")))))`)
   lab(4, 7, 7, 'BUFFER (h)')
   val(4, 8, 8, `IF(SUM(${range(H.W)})=0,"",ROUND((Project!$B$11-MAX(${range(H.FEN)}))*24,1))`, '0.0')
-  lab(4, 9, 10, 'BUFFER (h)')
-  val(4, 11, 12, '$H$4', '0.0')
   lab(4, g0, g0 + 7, 'POSSESSION')
   val(4, g0 + 8, Math.min(gEnd, g0 + 30), 'TEXT(Project!$B$10,"dd-mmm hh:mm")&"  →  "&TEXT(Project!$B$11,"dd-mmm hh:mm")')
   ws.getRow(4).height = 22
@@ -240,7 +238,7 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
     }
     dark(1, 6, bk.title || (bk.code ? `CULVERT ${bk.code}` : 'CULVERT'), 12)
     dark(9, 10, { formula: lvlF }, 11, undefined, 'center'); lvlCells.push(`I${top}`)
-    dark(11, 12, { formula: `IF(${wsum}=0,"","BUFFER "&TEXT(${buf},"0.0")&" h")` }, 10, undefined, 'center')
+    dark(11, 12, '', 10)
     const g1c = Math.min(gEnd, g0 + 11), g2c = Math.min(gEnd, g0 + 39)
     dark(g0, g1c, { formula: `IF(${wsum}=0,"","PLAN "&TEXT(SUMPRODUCT((${cb}=${code})*${w}*${pp})/${wsum},"0%")&"  ·  ACTUAL "&TEXT(SUMPRODUCT((${cb}=${code})*${w}*${ap})/${wsum},"0%"))` }, 10, undefined, 'center')
     if (g2c > g1c) dark(g1c + 1, g2c, { formula: `IF(${wsum}=0,"","FORECAST FINISH  "&TEXT(${mx(fen, 'MAXIFS')},"ddd dd-mmm hh:mm")&"      HAND-BACK  "&TEXT(Project!$B$11,"ddd dd-mmm hh:mm"))` }, 10)
@@ -262,17 +260,16 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
 }
 
 /** A form sheet: SAR header, title, label | value rows (value = a formula or a yellow input cell), footer bar. */
-function form(wb: ExcelJS.Workbook, name: string, title: string, rows: { label: string; formula?: string; nf?: string; input?: boolean; height?: number }[], pre?: (ws: ExcelJS.Worksheet) => number) {
+function form(wb: ExcelJS.Workbook, name: string, title: string, rows: { label: string; formula?: string; nf?: string; input?: boolean; height?: number; hidden?: boolean }[], pre?: (ws: ExcelJS.Worksheet) => number) {
   const ws = wb.addWorksheet(name, { views: [{ showGridLines: false }] })
   ws.columns = [{ width: 34 }, { width: 78 }, { width: 2 }, { width: 10 }]
   // SAR document header: function / department / title on the left, the logo flush right (absolute EMU offset, so it never overlaps the text)
   ws.mergeCells('A1:B1'); ws.getCell('A1').value = { formula: '"Function: "&Project!$B$13&"      Department: "&Project!$B$14' }; ws.getCell('A1').font = font(INK, 9, true)
-  ws.mergeCells('A2:B2'); ws.getCell('A2').value = { formula: '"Document Title: "&Project!$B$15' }; ws.getCell('A2').font = font(INK, 9)
-  for (const c of ['A1', 'A2']) ws.getCell(c).alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
+  for (const c of ['A1']) ws.getCell(c).alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
   const logo = wb.addImage({ buffer: sarLogoBytes() as unknown as ExcelJS.Buffer, extension: 'png' })
   const lw = 150
   ws.addImage(logo, { tl: { nativeCol: 1, nativeColOff: Math.round((78 * 7 + 5 - lw - 6) * 9525), nativeRow: 0, nativeRowOff: 4 * 9525 } as never, ext: { width: lw, height: Math.round(lw / SAR_LOGO_RATIO) } })
-  ws.getRow(1).height = 24; ws.getRow(2).height = 22; ws.getRow(3).height = 6
+  ws.getRow(1).height = 24; ws.getRow(2).height = 6; ws.getRow(3).height = 6
   // title bar
   ws.mergeCells('A4:B4'); const t = ws.getCell('A4'); t.value = title; t.font = font('#FFFFFF', 14, true); t.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
   ws.getCell('A4').fill = solid(TEAL); ws.getCell('B4').fill = solid(TEAL); ws.getRow(4).height = 32
@@ -291,6 +288,7 @@ function form(wb: ExcelJS.Workbook, name: string, title: string, rows: { label: 
     b.font = font(INK, 10)
     b.fill = solid(row.input ? '#FFF2CC' : n % 2 ? '#F7FAFB' : '#FFFFFF')
     ws.getRow(r).height = row.height ?? (row.input ? 46 : 25)
+    if (row.hidden) ws.getRow(r).hidden = true
     rowOf[row.label] = r
     r++; n++
   }
@@ -306,15 +304,15 @@ function form(wb: ExcelJS.Workbook, name: string, title: string, rows: { label: 
 const FREQ = (levelCell: string) => `CHOOSE(MATCH(${levelCell},{"GREEN","YELLOW","ORANGE","RED"},0),2/24,1/24,1/24,0.5/24)`
 const levelBlock = (ws: ExcelJS.Worksheet, row: number) => {
   ;['Status', 'Trigger', 'Minimum requirement'].forEach((h, i) => { const c = ws.getCell(row, i === 2 ? 2 : i + 1); c.value = h; c.fill = solid(TEAL); c.font = font('#FFFFFF', 10, true); c.border = box })
-  ws.getCell(row, 2).value = 'Trigger  ·  minimum requirement  ·  update frequency'
+  ws.getCell(row, 2).value = 'Trigger  ·  minimum requirement'
   LEVELS.forEach((l, i) => {
     const a = ws.getCell(row + 1 + i, 1), b = ws.getCell(row + 1 + i, 2)
     a.value = LEVEL_INFO[l].label; a.fill = solid(LEVEL_INFO[l].bg); a.font = font(LEVEL_INFO[l].fg, 10, true); a.border = box
-    b.value = `${LEVEL_INFO[l].trigger}  ·  ${LEVEL_INFO[l].requirement}  ·  every ${LEVEL_INFO[l].everyMin >= 60 ? `${LEVEL_INFO[l].everyMin / 60} h` : `${LEVEL_INFO[l].everyMin} min`}`; b.border = box; b.font = font(INK, 10)
+    b.value = `${LEVEL_INFO[l].trigger}  ·  ${LEVEL_INFO[l].requirement}`; b.border = box; b.font = font(INK, 10)
   })
 }
 
-export function addForms(wb: ExcelJS.Workbook, g: ReturnType<typeof addGantt>, acts: number, defaults: { ref: string; code: string }) {
+export function addForms(wb: ExcelJS.Workbook, g: ReturnType<typeof addGantt>, acts: number, defaults: { code: string; label: string }) {
   const { H, lastRow } = g
   const R = (c: number) => `Gantt!$${colName(c)}$${G_FIRST}:$${colName(c)}$${lastRow}`
   const level = 'Gantt!$E$4'
@@ -324,17 +322,17 @@ export function addForms(wb: ExcelJS.Workbook, g: ReturnType<typeof addGantt>, a
   const lvlCF = (ws: ExcelJS.Worksheet, ref: string, cell: string) => ws.addConditionalFormatting({ ref, rules: LEVELS.map((l, i) => ({ type: 'expression' as const, priority: 100 + i, formulae: [`LEFT(${cell},${LEVEL_INFO[l].label.length})="${LEVEL_INFO[l].label}"`], style: { fill: cfFill(LEVEL_INFO[l].bg), font: { bold: true, color: { argb: 'FF' + LEVEL_INFO[l].fg.replace('#', '').toUpperCase() } } } })) })
 
   // ---- Appendix D: Shutdown Status Update ----
-  const d = form(wb, 'Status Update', 'Appendix D – Shutdown Status Update', [
+  const d = form(wb, 'Status Update', 'Appendix D – Shutdown Status Report', [
     { label: 'Project / Location', formula: `${PX}&"  —  "&_xlfn.TEXTJOIN(", ",TRUE,Locations!$J$2:$J$60)` },
     { label: 'Shutdown Ref', formula: 'IF(Project!$B$8="","—",Project!$B$8)' },
     { label: 'Update Time', formula: 'Gantt!$C$4', nf: DT },
     { label: 'Planned Progress %', formula: pctSum(H.PP, H.W), nf: '0.0%' },
     { label: 'Actual Progress %', formula: pctSum(H.AP, H.W), nf: '0.0%' },
-    { label: 'Variance', formula: `(${pctSum(H.AP, H.W)}-${pctSum(H.PP, H.W)})*100`, nf: '+0.0" pts";-0.0" pts";0.0" pts"' },
-    { label: 'Current Forecast', formula: `MAX(${R(H.FEN)})`, nf: DT },
+    { label: 'Variance', formula: `${pctSum(H.AP, H.W)}-${pctSum(H.PP, H.W)}`, nf: '+0.0%;-0.0%;0.0%' },
     { label: 'Original Handback', formula: 'Project!$B$11', nf: DT },
-    { label: 'Recovery', input: true },
-    { label: 'SAR Support', input: true },
+    { label: 'Current Forecast', formula: `MAX(${R(H.FEN)})`, nf: DT },
+    { label: 'Contractor Recovery', input: true },
+    { label: 'SAR Support Required', input: true },
     { label: 'Operational Impact', input: true },
     { label: 'Next Update', formula: `IF(${level}="","",Gantt!$C$4+${FREQ(level)})`, nf: DT },
     { label: 'Status: Green / Yellow / Orange / Red', formula: `IF(${level}="","",${level}&"  ·  "&IF(MAX(${R(H.VAR)})>0.1,TEXT(MAX(${R(H.VAR)}),"0.0")&" h behind plan",IF(MIN(${R(H.VAR)})<-0.1,TEXT(-MIN(${R(H.VAR)}),"0.0")&" h ahead of plan","on time")))` },
@@ -344,63 +342,32 @@ export function addForms(wb: ExcelJS.Workbook, g: ReturnType<typeof addGantt>, a
   d.ws.getCell(d.next + 7, 1).value = 'Note: Shutdown Status Update Template requires modification in accordance with the specific shutdown locations and approval obtained from SAR.'
   d.ws.getCell(d.next + 7, 1).font = font(INK, 9)
 
-  // ---- Appendix B: Delay Notification (pick the activity by its Ref) ----
-  const sel = (ws: ExcelJS.Worksheet, label: string, list: string) => {
-    ws.getCell(6, 1).value = label; ws.getCell(6, 1).font = font('#FFFFFF', 10, true); ws.getCell(6, 1).fill = solid(INK); ws.getCell(6, 1).border = box; ws.getCell(6, 1).alignment = { vertical: 'middle', indent: 1 }
-    const c = ws.getCell(6, 2); c.fill = solid('#FFF2CC'); c.border = box; c.alignment = { vertical: 'middle', indent: 1 }; c.font = font(INK, 11, true); c.dataValidation = { type: 'list', allowBlank: false, formulae: [list] }
-    ws.getRow(6).height = 28; ws.getRow(7).height = 8
-    return 8
-  }
-  const bSel = '$B$6'
-  const m = `MATCH(${bSel},Plan!$B$1:$B$${PLAN_FIRST + acts + 40},0)`
-  const g1 = `MATCH(${bSel},Gantt!$A$1:$A$${lastRow},0)`
-  const gv = (col: string, off: number) => `INDEX(Gantt!$${col}:$${col},${g1}+${off})`
-  const b = form(wb, 'Delay Notification', 'Appendix B – Delay Notification Template', [
-    { label: 'Project / Location', formula: `IFERROR(${PX}&"  —  Culvert "&IFERROR(INDEX(Locations!$J$2:$J$60,MATCH(INDEX(Plan!$A:$A,${m}),Locations!$A$2:$A$60,0)),INDEX(Plan!$A:$A,${m})),"select the activity Ref above")` },
-    { label: 'Shutdown Ref', formula: 'IF(Project!$B$8="","—",Project!$B$8)' },
-    { label: 'Date / Time', formula: 'Gantt!$C$4', nf: DT },
-    { label: 'Activity', formula: `IFERROR(${gv('C', 0)}&IF(${gv('E', 0)}<>"","   ["&${gv('E', 0)}&"]",""),"")` },
-    { label: 'Activity Planned Finish', formula: `IFERROR(${gv('H', 0)},"")`, nf: DT },
-    { label: 'Activity Forecast Finish', formula: `IFERROR(${gv('H', 1)},"")`, nf: DT },
-    { label: 'Activity Progress – Planned', formula: `IFERROR(${gv('J', 0)},"")`, nf: '0%' },
-    { label: 'Activity Progress – Actual', formula: `IFERROR(${gv('J', 1)},"")`, nf: '0%' },
-    { label: 'Delay', formula: `IFERROR(IF(${gv('L', 1)}>0.1,TEXT(${gv('L', 1)},"0.0")&" h behind plan (planned finish "&TEXT(${gv('H', 0)},"dd-mmm hh:mm")&", forecast "&TEXT(${gv('H', 1)},"dd-mmm hh:mm")&")","no delay at the moment"),"")` },
-    { label: 'Cause', formula: `IFERROR(IF(INDEX(Plan!$S:$S,${m})="","— (pick it in the Gantt sheet, column Delay cause, right of the chart)",INDEX(Plan!$S:$S,${m})),"")` },
-    { label: 'Impact / Milestone', input: true },
-    { label: 'Original Handback', formula: 'Project!$B$11', nf: DT },
-    // the forecast finish of the culvert (when its work will really be done), not of this one activity
-    { label: 'Current Forecast', formula: `IFERROR(_xlfn.MAXIFS(${R(H.FEN)},${R(2)},INDEX(Plan!$A:$A,${m})),"")`, nf: DT },
-    { label: 'Recovery Action', input: true },
-    { label: 'Additional Resources', input: true },
-    { label: 'SAR Support Required', input: true, height: 58 },
-    { label: 'Next Update', formula: `IF(${level}="","",Gantt!$C$4+${FREQ(level)})`, nf: DT },
-    { label: 'Contractor Responsible Manager', formula: 'IF(Project!$B$9="","—",Project!$B$9)' },
-  ], (ws) => sel(ws, 'Activity Ref (select)', `Plan!$B$${PLAN_FIRST}:$B$${PLAN_FIRST + acts + 40}`))
-  b.ws.getCell('B6').value = defaults.ref
-
-  // ---- Appendix C: Recovery Plan (pick the culvert) ----
-  const cs = '$B$6'
+  // ---- Appendix C: Shutdown Delay Report: six rows; the culvert is picked in the Project / Location row, the rest is worked out in hidden rows ----
+  const cs = '$B$12' // hidden row: the culvert code taken from the Project / Location row
+  const lvl = '$B$13' // hidden row: the SAR level of that culvert
   const mx = (col: number, fn: string) => `IFERROR(_xlfn.${fn}(${R(col)},${R(2)},${cs}),0)`
   const buf = `ROUND((Project!$B$11-${mx(H.FEN, 'MAXIFS')})*24,1)`
   const known = `COUNTIF(Locations!$A$2:$A$60,${cs})>0`
   const levelC = `IF(NOT(${known}),"",IF(${buf}<0,"RED",IF(Gantt!$C$4<=Project!$B$10,"GREEN",IF(${mx(H.FEN, 'MAXIFS')}>${mx(H.PF, 'MAXIFS')}+0.1/24,"ORANGE",IF(OR(${buf}<2,${mx(H.VAR, 'MAXIFS')}>0.1),"YELLOW","GREEN")))))`
-  const c = form(wb, 'Recovery Plan', 'Appendix C – Recovery Plan Template', [
-    { label: 'Project / Location', formula: `${PX}&"  —  Culvert "&IFERROR(INDEX(Locations!$J$2:$J$60,MATCH(${cs},Locations!$A$2:$A$60,0)),${cs})` },
-    { label: 'Current Status', formula: levelC },
-    { label: 'Buffer to hand-back', formula: `IF(${known},${buf},"")`, nf: '0.0" h"' },
-    { label: 'Delay / Root Cause', formula: `COUNTIFS(${R(2)},${cs},${R(H.VAR)},">0.1")&" activity(ies) behind plan; worst "&TEXT(${mx(H.VAR, 'MAXIFS')},"0.0")&" h"&IFERROR(" — "&INDEX(Plan!$S:$S,MATCH(1,INDEX((Plan!$A$2:$A$${PLAN_FIRST + acts + 40}=${cs})*(Plan!$N$2:$N$${PLAN_FIRST + acts + 40}<>""),0),0)+1),"")` },
-    { label: 'Remaining Activities', formula: `COUNTIFS(${R(2)},${cs},${R(H.W)},">0",${R(H.AP)},"<1")&" activities not complete"` },
-    { label: 'Critical Path', input: true },
-    { label: 'Recovery Measures', input: true, height: 58 },
-    { label: 'Additional Resources', input: true },
-    { label: 'Revised Forecast', formula: `IF(${known},${mx(H.FEN, 'MAXIFS')},"")`, nf: DT },
+  const c = form(wb, 'Shutdown Delay', 'Appendix C – Shutdown Delay Report', [
+    { label: 'Project / Location' },
+    { label: 'Revised completion', formula: `IF(${known},${mx(H.FEN, 'MAXIFS')},"")`, nf: DT },
+    { label: 'Action Plan Measures', input: true, height: 58 },
     { label: 'SAR Support Required', input: true },
-    { label: 'Update Frequency', formula: `IF($B$7="","",CHOOSE(MATCH($B$7,{"GREEN","YELLOW","ORANGE","RED"},0),"every 2 hours","every 1 hour","every 1 hour","every 30 minutes"))` },
-    { label: 'Next Update', formula: `IF($B$7="","",Gantt!$C$4+${FREQ('$B$7')})`, nf: DT },
-    { label: 'Contractor Responsible Manager', formula: 'IF(Project!$B$9="","—",Project!$B$9)' },
-  ], (ws) => sel(ws, 'Culvert (select)', 'Locations!$A$2:$A$60'))
-  c.ws.getCell('B6').value = defaults.code
-  // the level sits in the 'Current Status' row, which is row 8 here: mirror it in B7 for the frequency formulas
-  c.ws.getCell('B7').value = { formula: `B${c.rowOf['Current Status']}` }; c.ws.getCell('B7').font = font('#FFFFFF', 1)
-  lvlCF(c.ws, `B${c.rowOf['Current Status']}`, `$B$${c.rowOf['Current Status']}`)
+    { label: 'Update Frequency', formula: `IF(${lvl}="","",CHOOSE(MATCH(${lvl},{"GREEN","YELLOW","ORANGE","RED"},0),"every 2 hours","every 1 hour","every 1 hour","every 30 minutes"))` },
+    { label: 'Next Update', formula: `IF(${lvl}="","",Gantt!$C$4+${FREQ(lvl)})`, nf: DT },
+    { label: 'Culvert code', hidden: true, formula: `IFERROR(TRIM(MID($B$6,FIND("—  Culvert ",$B$6)+11,FIND("·",$B$6,FIND("—  Culvert ",$B$6))-FIND("—  Culvert ",$B$6)-11)),$B$6)` },
+    { label: 'Current Status', hidden: true, formula: levelC },
+    { label: 'Buffer to hand-back', hidden: true, formula: `IF(${known},${buf},"")`, nf: '0.0" h"' },
+    { label: 'Delay / Root Cause', hidden: true, formula: `COUNTIFS(${R(2)},${cs},${R(H.VAR)},">0.1")&" activity(ies) behind plan; worst "&TEXT(${mx(H.VAR, 'MAXIFS')},"0.0")&" h"&IFERROR(" — "&INDEX(Plan!$S:$S,MATCH(1,INDEX((Plan!$A$2:$A$${PLAN_FIRST + acts + 40}=${cs})*(Plan!$N$2:$N$${PLAN_FIRST + acts + 40}<>""),0),0)+1),"")` },
+    { label: 'Remaining Activities', hidden: true, formula: `COUNTIFS(${R(2)},${cs},${R(H.W)},">0",${R(H.AP)},"<1")&" activities not complete"` },
+    { label: 'Critical Path', hidden: true, input: true },
+    { label: 'Additional Resources', hidden: true, input: true },
+    { label: 'Contractor Responsible Manager', hidden: true, formula: 'IF(Project!$B$9="","—",Project!$B$9)' },
+  ])
+  if (c.rowOf['Culvert code'] !== 12 || c.rowOf['Current Status'] !== 13) throw new Error('Shutdown Delay form: unexpected row layout')
+  const pl = c.ws.getCell('B6'); pl.value = defaults.label
+  pl.dataValidation = { type: 'list', allowBlank: false, formulae: ['Locations!$K$2:$K$60'] }
+  lvlCF(c.ws, 'B13', '$B$13')
+  c.ws.getRow(6).height = 30
 }

@@ -94,6 +94,10 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
   ls.getColumn(10).width = 26
   const lh = ls.getCell(1, 10); lh.value = 'Label (automatic)'; lh.fill = solid('#768692'); lh.font = font('#FFFFFF', 10, true); lh.alignment = center; lh.border = box
   for (let r = 2; r <= 60; r++) { const x = ls.getCell(r, 10); x.value = { formula: `IF($A${r}="","",$A${r}&"  ·  "&IF(LEFT(TRIM($B${r}),2)="KM","TK"&MID(TRIM($B${r}),3,99),$B${r}))` }; x.font = font('#6B7B80', 9) }
+  // the drop-down of the Shutdown Delay form: the Project / Location text of every culvert
+  ls.getColumn(11).width = 60
+  const kh = ls.getCell(1, 11); kh.value = 'Report label (automatic)'; kh.fill = solid('#768692'); kh.font = font('#FFFFFF', 10, true); kh.alignment = center; kh.border = box
+  for (let r = 2; r <= 60; r++) { const x = ls.getCell(r, 11); x.value = { formula: `IF($A${r}="","",IFERROR(MID(Project!$B$4,FIND("–",Project!$B$4)+2,200),Project!$B$4)&"  —  Culvert "&$J${r})` }; x.font = font('#6B7B80', 9) }
   ls.getRow(1).eachCell((c) => { c.fill = solid(TEAL); c.font = font('#FFFFFF', 10, true); c.alignment = center; c.border = box })
   for (let r = 2; r <= Math.max(lay.length + 1, 12); r++) for (let c = 1; c <= 8; c++) { const x = ls.getCell(r, c); x.fill = solid('#FFF2CC'); x.border = box }
   for (let r = 2; r <= 60; r++) ls.getCell(r, 3).dataValidation = { type: 'list', allowBlank: true, formulae: ['"cell,pipe"'] }
@@ -154,7 +158,8 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
   const sh = pl.getCell(1, 19); sh.value = 'Delay cause (effective)'; sh.fill = solid('#768692'); sh.font = font('#FFFFFF', 10, true); sh.alignment = center; sh.border = box
   for (let i = 0; i < acts; i++) { const r = 2 + i; const x = pl.getCell(r, 19); x.value = { formula: `IF(Gantt!$${colName(g.IN.CA)}$${g.rowOf(i)}<>"",Gantt!$${colName(g.IN.CA)}$${g.rowOf(i)},IF($N${r}="","",$N${r}))` }; x.font = font('#6B7B80', 9) }
   addDashboard(wb, dash, g, lay, cards, trackPlan)
-  addForms(wb, g, acts, { ref: project ? `${lay[0]?.code || 'L1'}-01` : 'C290-01', code: lay[0]?.code ?? 'C290' })
+  const pxJs = (() => { const n = project?.settings.projectName ?? ''; const i = n.indexOf('–'); return (i >= 0 ? n.slice(i + 1) : n).trim() })()
+  addForms(wb, g, acts, { code: lay[0]?.code ?? 'C290', label: `${pxJs}  —  Culvert ${lay[0]?.code ?? 'C290'}  ·  ${tk(lay[0]?.chainage ?? '')}` })
   wb.calcProperties = { fullCalcOnLoad: true }
   // ---- Lists ----
   const li = wb.addWorksheet(SHEETS.lists)
@@ -166,12 +171,12 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
   LEVELS.forEach((l, i) => { const c = li.getCell(i + 2, 3); c.value = LEVEL_INFO[l].label; c.fill = solid(LEVEL_INFO[l].bg); c.font = font(LEVEL_INFO[l].fg, 10, true) })
 
   // tab order: what is printed first (in printing order), then the settings / data sheets
-  const ORDER = ['Dashboard', 'Gantt', 'Status Update', 'Delay Notification', 'Recovery Plan', SHEETS.project, SHEETS.locations, SHEETS.plan, SHEETS.lists]
+  const ORDER = ['Dashboard', 'Gantt', 'Status Update', 'Shutdown Delay', SHEETS.project, SHEETS.locations, SHEETS.plan, SHEETS.lists]
   ORDER.forEach((n, i) => {
     const w = wb.getWorksheet(n)
     if (!w) return
     ;(w as unknown as { orderNo: number }).orderNo = i
-    w.properties.tabColor = { argb: i < 5 ? 'FF00778B' : 'FF8A9AA0' }
+    w.properties.tabColor = { argb: i < 4 ? 'FF00778B' : 'FF8A9AA0' }
   })
   // ExcelJS writes print areas as $A1:$BI246; make every reference absolute so Excel and LibreOffice both keep the print area (the update columns right of the Gantt stay out of it)
   const zip = await JSZip.loadAsync(await wb.xlsx.writeBuffer())
