@@ -152,7 +152,8 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
       if (k === 'PC') { x.numFmt = '0%'; x.dataValidation = { type: 'decimal', operator: 'between', allowBlank: true, formulae: [0, 1], showErrorMessage: true, errorTitle: '% complete', error: 'Type a percentage between 0% and 100%.' } }
       if (k === 'CA') x.dataValidation = { type: 'list', allowBlank: true, formulae: [`Lists!$A$2:$A$${DELAY_CAUSES.length + 1}`] }
     })
-    ws.getCell(g2, 7).value = { formula: `IF(OR(${S}="",${F}=""),"",IF(${AS}<>"",${AS},MAX(${CUT},${S})))` }
+    // not started: its forecast start follows its predecessors (forecast finish less its duration), like a Primavera early start
+    ws.getCell(g2, 7).value = { formula: `IF(OR(${S}="",${F}=""),"",IF(${AS}<>"",${AS},$H${g2}-${D}/24))` }
     ws.getCell(g2, 8).value = { formula: `IF(OR(${S}="",${F}=""),"",${F}+$${L(H.VAR)}${g1}/24)` }
     ws.getCell(g2, 9).value = { formula: `IF(AND(${AS}<>"",${AF}<>""),ROUND((${AF}-${AS})*24,2),"")` }
     ws.getCell(g2, 10).value = { formula: `IF(OR(${S}="",${F}=""),"",IF(${AF}<>"",1,${PC}))` }
@@ -167,7 +168,7 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
     // helpers: the actual bar, the forecast bar, and the numbers the forms add up
     ws.getCell(g2, H.AS).value = { formula: `IF(${AS}="","",${AS})` }
     ws.getCell(g2, H.AE).value = { formula: `IF(${AS}="","",IF(${AF}<>"",${AF},MAX(${CUT},${AS})))` }
-    ws.getCell(g2, H.FS).value = { formula: `IF(OR(${S}="",${AF}<>""),"",MAX(${CUT},IF(${AS}<>"",${AS},${S})))` }
+    ws.getCell(g2, H.FS).value = { formula: `IF(OR(${S}="",${AF}<>""),"",IF(${AS}<>"",MAX(${CUT},${AS}),$H${g2}-${D}/24))` }
     ws.getCell(g2, H.FE).value = { formula: `IF($H${g2}="","",$H${g2})` }
     ws.getCell(g1, H.W).value = { formula: `IF(ISNUMBER(${D}),${D},0)` }
     ws.getCell(g1, H.AP).value = { formula: `IF(ISNUMBER($J${g2}),$J${g2},0)` }
