@@ -59,7 +59,9 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
   ws.mergeCells(1, 1, 1, 12); ws.getCell(1, 1).value = { formula: '"Function: "&Project!$B$13&"      Department: "&Project!$B$14' }; ws.getCell(1, 1).font = font(INK, 9, true)
   ws.getRow(1).height = 20; ws.getRow(2).height = 20
   const logo = wb.addImage({ buffer: sarLogoBytes() as unknown as ExcelJS.Buffer, extension: 'png' })
-  ws.addImage(logo, { tl: { col: g0 - 1 + 0.2, row: 0.1 }, ext: { width: 190, height: Math.round(190 / SAR_LOGO_RATIO) } })
+  // the logo flush right, at the end of the printed width (the last 14 hour columns are 24 px wide each)
+  const lgW = 320, lgCols = 14, lgPx = 24
+  ws.addImage(logo, { tl: { nativeCol: gEnd - lgCols, nativeColOff: (lgCols * lgPx - lgW - 14) * 9525, nativeRow: 0, nativeRowOff: 4 * 9525 } as never, ext: { width: lgW, height: Math.round(lgW / SAR_LOGO_RATIO) } })
   ws.mergeCells(3, 1, 3, gEnd)
   const t = ws.getCell(3, 1)
   t.value = { formula: '"SHUTDOWN TRACKER  –  PLAN vs ACTUAL / FORECAST     "&Project!$B$4' }
@@ -267,7 +269,7 @@ function form(wb: ExcelJS.Workbook, name: string, title: string, rows: { label: 
   ws.mergeCells('A1:B1'); ws.getCell('A1').value = { formula: '"Function: "&Project!$B$13&"      Department: "&Project!$B$14' }; ws.getCell('A1').font = font(INK, 9, true)
   for (const c of ['A1']) ws.getCell(c).alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
   const logo = wb.addImage({ buffer: sarLogoBytes() as unknown as ExcelJS.Buffer, extension: 'png' })
-  const lw = 150
+  const lw = 260
   ws.addImage(logo, { tl: { nativeCol: 1, nativeColOff: Math.round((78 * 7 + 5 - lw - 6) * 9525), nativeRow: 0, nativeRowOff: 4 * 9525 } as never, ext: { width: lw, height: Math.round(lw / SAR_LOGO_RATIO) } })
   ws.getRow(1).height = 24; ws.getRow(2).height = 6; ws.getRow(3).height = 6
   // title bar

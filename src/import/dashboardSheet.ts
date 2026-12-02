@@ -28,9 +28,11 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
 
   // document header, title
   ws.mergeCells(1, 1, 1, 9); ws.getCell(1, 1).value = { formula: '"Function: "&Project!$B$13&"      Department: "&Project!$B$14' }; ws.getCell(1, 1).font = font(INK, 9, true)
-  ws.getRow(1).height = 22; ws.getRow(2).height = 8
+  ws.getRow(1).height = 22; ws.getRow(2).height = 20
   const logo = wb.addImage({ buffer: sarLogoBytes() as unknown as ExcelJS.Buffer, extension: 'png' })
-  ws.addImage(logo, { tl: { col: N - 3.2, row: 0.1 }, ext: { width: 200, height: Math.round(200 / SAR_LOGO_RATIO) } })
+  // the logo flush right: it sits in the last two columns, ending at the right edge of the table
+  const lgW = 320, colPx = (i: number) => Math.round(widths[i] * 7 + 5)
+  ws.addImage(logo, { tl: { nativeCol: N - 2, nativeColOff: Math.max(0, colPx(N - 2) + colPx(N - 1) - lgW) * 9525, nativeRow: 0, nativeRowOff: 4 * 9525 } as never, ext: { width: lgW, height: Math.round(lgW / SAR_LOGO_RATIO) } })
   ws.mergeCells(3, 1, 3, N)
   const t = ws.getCell(3, 1)
   t.value = { formula: '"CULVERT PROGRESS SUMMARY   –   "&Project!$B$4&"   ·   "&TEXT(Project!$B$10,"dd-mmm-yyyy")&"  →  "&TEXT(Project!$B$11,"dd-mmm-yyyy")' }
@@ -58,7 +60,7 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
   ws.getRow(6).height = 28
 
   // the culverts
-  // the site plan (Hofuf / Riyadh, Main Lines 1 and 3, stations and turnouts, the culverts side by side) above the table; the table starts on the next printed page
+  // the site plan (Hofuf / Riyadh, Main Lines 1 and 3, stations and turnouts, the culverts side by side) above the table; the whole sheet prints on one page
   let HR = 8
   if (trackPlan) {
     const px = 0.75 // an image pixel in points
@@ -71,7 +73,6 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
     ws.getRow(9).height = TRACK_BAND * px * sc
     ws.getRow(10).height = TRACK_LEGEND * px * sc
     ws.addImage(wb.addImage({ buffer: trackPlan.data as unknown as ExcelJS.Buffer, extension: 'png' }), { tl: { col: 0, row: 8 }, ext: { width: w, height: Math.round((w * TRACK_H) / TRACK_W) } })
-    ws.getRow(10).addPageBreak()
     ws.getRow(11).height = 8
     HR = 12
   }
@@ -125,6 +126,6 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
   ws.addConditionalFormatting({ ref: `L${first}:L${lastCulvert}`, rules: lvl })
   ws.addConditionalFormatting({ ref: 'B6:D6', rules: LEVELS.map((l, i) => ({ type: 'expression' as const, priority: 10 + i, formulae: [`$C$6="${LEVEL_INFO[l].label}"`], style: { fill: cfFill(LEVEL_INFO[l].bg), font: { bold: true, color: { argb: 'FF' + LEVEL_INFO[l].fg.replace('#', '').toUpperCase() } } } })) })
 
-  ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: trackPlan ? 0 : 1, horizontalCentered: true, margins: { left: 0.3, right: 0.3, top: 0.3, bottom: 0.3, header: 0.1, footer: 0.1 } }
+  ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 1, horizontalCentered: true, margins: { left: 0.3, right: 0.3, top: 0.3, bottom: 0.3, header: 0.1, footer: 0.1 } }
   void DOC_DEFAULTS
 }
