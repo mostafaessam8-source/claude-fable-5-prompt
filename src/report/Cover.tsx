@@ -8,7 +8,7 @@ import type { SiteLayout } from '../layout/parse'
 import { C, locationTone } from './brand'
 import { fmtLong, fmtShort, fmtVariance, hours1, pct, varianceTone } from './format'
 import { totalAllLocations } from './summary'
-import { LEVEL_INFO, levelOf, nextUpdate, worst, type Level } from '../protocol/status'
+import { LEVEL_INFO, levelOf, lastPlanFinishH, nextUpdate, worst, type Level } from '../protocol/status'
 import { floatingNow } from '../model/settings'
 import { SUM_COL_NAMES, SUM_MAX_COL, SUM_MAX_ROW, SUM_MIN_COL, SUM_MIN_ROW, summaryCols } from './columns'
 
@@ -39,7 +39,7 @@ export function Cover({ result, layouts, onSummary, zoom = 1, onLogUpdate }: {
   const COLS = `${cols.map((w) => `${w}px`).join(' ')} minmax(160px, 1fr)`
   const ROWS = rowsH.map((h) => (h ? `${h}px` : 'auto')).join(' ')
   const head = SUM_COL_NAMES.slice(0, 9)
-  const levels = result.locations.map((l) => levelOf(l, result.cutoffH <= 0))
+  const levels = result.locations.map((l) => levelOf(l, result.cutoffH <= 0, lastPlanFinishH(result.locations)))
   const overall: Level = worst(levels)
 
   // ---- resize handles: pick a cell; thick lines on its edges drag the column (left / right) or the row (top / bottom) ----

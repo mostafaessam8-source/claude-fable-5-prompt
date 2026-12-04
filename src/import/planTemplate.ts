@@ -64,7 +64,7 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
     ['Contractor Responsible Manager', st?.shutdown?.manager ?? ''],
     ['Possession start', d0, DT],
     ['Possession end', st?.possessionEnd ?? addUnits(d0, 48, 'hours'), DT],
-    ['Report cut-off (blank = possession start)', st && !st.cutoffDefaulted ? st.cutoff : null, DT],
+    ['Report cut-off (blank = possession start)', null, DT], // the update time is the yellow UPDATE TIME cell of the Gantt
     ['Function', st?.shutdown?.doc?.fn ?? DOC_DEFAULTS.fn],
     ['Department', st?.shutdown?.doc?.dept ?? DOC_DEFAULTS.dept],
     ['Document title', st?.shutdown?.doc?.title ?? DOC_DEFAULTS.title],
@@ -128,6 +128,9 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
     out.push(['C290', 'C290-01', 'Track removal & evacuation of panels', 'Line 1', 'Track 1', 'Forklift 16 ton / Loader / Compactor', null, '', t(1), t(2), 1, '', '', '', null, null, null, ''])
     out.push(['C290', 'C290-02', 'Ballast removal', '', 'OTC', '', null, 'C290-01', t(2), t(4), 2, 'HP-1 Excavation to formation level', 'Yes', '', null, null, null, ''])
   }
+  // the contractor's updates (delay cause, actual start / finish, % complete, remarks) live in the yellow cells of the Gantt: they are written there below, not in this sheet
+  const updates = out.map((row) => ({ cause: row[13], as: row[14], af: row[15], pct: row[16], remarks: row[17] }))
+  if (project) out.forEach((row) => { row[13] = ''; row[14] = null; row[15] = null; row[16] = null; row[17] = '' })
   out.forEach((row) => pl.addRow(row))
   const lastRow = Math.max(out.length + 1, 301)
   for (let r = 2; r <= lastRow; r++) {
@@ -153,6 +156,19 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
     ? project.locations.map((l, i) => { const b = { start: at, code: lay[i]?.code ?? '', title: `${(lay[i] ? composeName(tkLay(lay[i])) : l.name).toUpperCase()}${lay[i] && composeScope({ ...lay[i], length: '' }) ? `   ·   ${composeScope({ ...lay[i], length: '' })}` : ''}`, card: cards?.[i] }; at += l.activities.length; return b })
     : [{ start: 0, code: lay[0]?.code ?? 'C290', title: `${composeName(tkLay(lay[0])).toUpperCase()}   ·   ${composeScope({ ...lay[0], length: '' })}`, card: cards?.[0] }]
   const g = addGantt(wb, { hours, acts, used, blocks })
+  if (project) {
+    const gws = wb.getWorksheet('Gantt')!
+    updates.forEach((u, i) => {
+      const r = g.rowOf(i)
+      if (u.as) gws.getCell(r, g.IN.AS).value = u.as as Date
+      if (u.af) gws.getCell(r, g.IN.AF).value = u.af as Date
+      if (u.pct !== null && u.pct !== undefined && u.pct !== '') gws.getCell(r, g.IN.PC).value = u.pct as number
+      if (u.cause) gws.getCell(r, g.IN.CA).value = u.cause as string
+      if (u.remarks) gws.getCell(r, g.IN.RM).value = u.remarks as string
+    })
+    const st0 = project.settings
+    if (!st0.cutoffDefaulted) gws.getCell(4, g.IN.AF).value = st0.cutoff // the update time of this file
+  }
   // the delay cause as typed on the Gantt (outside the print area) or, when empty, in this sheet: what the forms read
   pl.getColumn(19).width = 22
   const sh = pl.getCell(1, 19); sh.value = 'Delay cause (effective)'; sh.fill = solid('#768692'); sh.font = font('#FFFFFF', 10, true); sh.alignment = center; sh.border = box
@@ -267,7 +283,10 @@ export async function parsePlanTemplate(data: ArrayBuffer | Uint8Array): Promise
     gs.getRow(4).eachCell((c, i) => { if (text(plain(c.value)).toUpperCase().startsWith('UPDATE TIME')) { const t = toDate(plain(gs.getRow(4).getCell(i + 1).value)); if (t) cutoff = t } })
     gs.eachRow((row, r) => {
       if (r < 7) return
-      const pr = byRef.get(norm(text(plain(row.getCell(1).value))))
+      // the Ref cell is a formula over the Plan row: read the Plan row number from it (works without cached results), else use the shown Ref
+      const rv = row.getCell(1).value as { formula?: string } | null
+      const fm = rv && typeof rv === 'object' && rv.formula ? rv.formula.match(/Plan!\$B(\d+)/) : null
+      const pr = fm ? rows.find((x) => x.r === Number(fm[1])) : byRef.get(norm(text(plain(row.getCell(1).value))))
       if (!pr) return
       const v = (c: number) => (c ? plain(row.getCell(c).value) : null)
       const a = toDate(v(cAS)); if (a) pr.as = a
