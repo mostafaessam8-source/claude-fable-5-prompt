@@ -23,7 +23,8 @@ export function levelOf(l: Pick<LocationResult, 'bufferToHandback' | 'variance' 
   if (l.bufferToHandback < 0) return 'Red' // the forecast finish is past the handback
   if (notStarted) return 'Green'
   if (l.variance > 0.1) return 'Orange' // the location forecasts later than planned: an actual delay
-  const early = l.bufferToHandback < 2 || l.activities.some((a) => a.carried > 0.1) // some activity is already slipping, though the location finish is not yet moved
+  // tight (under 2 h of buffer), or an activity is slipping while the location finish is not ahead of plan; a location that forecasts to finish EARLIER than planned stays Green
+  const early = l.bufferToHandback < 2 || (l.variance >= -0.1 && l.activities.some((a) => a.carried > 0.1))
   return early ? 'Yellow' : 'Green'
 }
 
