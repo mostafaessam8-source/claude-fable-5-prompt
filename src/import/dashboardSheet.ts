@@ -21,7 +21,7 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
   const { H, lastRow } = g
   ws.views = [{ showGridLines: false }]
   const R = (c: number) => `Gantt!$${colName(c)}$${G_FIRST}:$${colName(c)}$${lastRow}`
-  const cb = R(2), w = R(H.W), pp = R(H.PP), ap = R(H.AP), fen = R(H.FEN), pf = R(H.PF), vr = R(H.VAR)
+  const cb = R(2), w = R(H.W), pp = R(H.PP), ap = R(H.AP), fen = R(H.FEN), pf = R(H.PF)
   const widths = [10, 17, 20, 11, 22, 15, 15, 15, 10, 10, 10, 12, 27]
   widths.forEach((x, i) => { ws.getColumn(i + 1).width = x })
   const N = widths.length
@@ -102,7 +102,7 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
       [9, `IF(${wsum}=0,"",SUMPRODUCT((${cb}=${code})*${w}*${pp})/${wsum})`, '0%'],
       [10, `IF(${wsum}=0,"",SUMPRODUCT((${cb}=${code})*${w}*${ap})/${wsum})`, '0%'],
       [11, `IF(${wsum}=0,"",(J${r}-I${r}))`, '+0.0%;-0.0%;0.0%'],
-      [12, `IF(${wsum}=0,"",IF(${buf}<0,"RED",IF(Gantt!$C$4<=Project!$B$10,"GREEN",IF(${mx(fen, 'MAXIFS')}>${mx(pf, 'MAXIFS')}+0.1/24,"ORANGE",IF(OR(${buf}<2,AND(${mx(fen, 'MAXIFS')}>=${mx(pf, 'MAXIFS')}-0.1/24,${mx(vr, 'MAXIFS')}>0.1)),"YELLOW","GREEN")))))`],
+      [12, `IF(${wsum}=0,"",IF(${buf}<0,"RED",IF(Gantt!$C$4<=Project!$B$10,"GREEN",IF(${mx(fen, 'MAXIFS')}>${mx(pf, 'MAXIFS')}+0.1/24,"RED","GREEN"))))`],
       [3, `IF(Locations!$A$${k}="","",Locations!$F$${k})`],
     ]
     cells.forEach(([c, f, nf]) => {

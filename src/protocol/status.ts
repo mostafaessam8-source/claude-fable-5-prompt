@@ -22,10 +22,8 @@ export const LEVEL_INFO: Record<Level, { label: string; trigger: string; require
 export function levelOf(l: Pick<LocationResult, 'bufferToHandback' | 'variance' | 'activities'>, notStarted = false): Level {
   if (l.bufferToHandback < 0) return 'Red' // the forecast finish is past the handback
   if (notStarted) return 'Green'
-  if (l.variance > 0.1) return 'Orange' // the location forecasts later than planned: an actual delay
-  // tight (under 2 h of buffer), or an activity is slipping while the location finish is not ahead of plan; a location that forecasts to finish EARLIER than planned stays Green
-  const early = l.bufferToHandback < 2 || (l.variance >= -0.1 && l.activities.some((a) => a.carried > 0.1))
-  return early ? 'Yellow' : 'Green'
+  // two codes only: Red when the location forecasts to finish later than planned, Green when it is early or on time
+  return l.variance > 0.1 ? 'Red' : 'Green'
 }
 
 /** The worst level of several. */
