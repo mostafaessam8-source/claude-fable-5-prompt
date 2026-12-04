@@ -69,6 +69,8 @@ describe('SAR plan template', () => {
     expect([...cols.keys()]).toEqual(expect.arrayContaining(['ACTUAL START', 'ACTUAL FINISH', '% COMPLETE', 'DELAY CAUSE', 'REMARKS']))
     const refCell = g.getCell(9, 1)
     refCell.value = { formula: String((refCell.value as { formula: string }).formula), result: 'C290-01' } as never
+    g.getCell(4, cols.get('ACTUAL START')! + 0).value = 'UPDATE TIME ▸'
+    g.getCell(4, cols.get('ACTUAL START')! + 1).value = new Date(Date.UTC(2026, 11, 4, 6, 0))
     g.getCell(9, cols.get('ACTUAL START')!).value = new Date(Date.UTC(2026, 11, 4, 0, 30))
     g.getCell(9, cols.get('% COMPLETE')!).value = 0.5
     g.getCell(9, cols.get('DELAY CAUSE')!).value = 'Weather'
@@ -77,6 +79,8 @@ describe('SAR plan template', () => {
     const { project } = await parsePlanTemplate(back)
     const a = project.locations[0].activities[0]
     expect(a.pct).toBe(0.5)
+    expect(project.settings.cutoff).toEqual(new Date(Date.UTC(2026, 11, 4, 6, 0)))
+    expect(project.settings.cutoffDefaulted).toBe(false)
     expect(a.delayCause).toBe('Weather')
     expect(a.remarks).toBe('typed on the Gantt')
     expect(a.actualStartDate).toEqual(new Date(Date.UTC(2026, 11, 4)))

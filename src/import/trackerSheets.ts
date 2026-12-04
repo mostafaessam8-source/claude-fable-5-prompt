@@ -88,7 +88,7 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
   const CUT = '$C$4'
   lab(4, 4, 4, 'SAR LEVEL')
   const range = (c: number) => `$${L(c)}$${G_FIRST}:$${L(c)}$${lastRow}`
-  val(4, 5, 6, `IF(SUM(${range(H.W)})=0,"",IF($H$4<0,"RED",IF($C$4<=Project!$B$10,"GREEN",IF(MAX(${range(H.FEN)})>MAX(${range(H.PF)})+0.1/24,"ORANGE",IF(OR($H$4<2,MAX(${range(H.VAR)})>0.1),"YELLOW","GREEN")))))`)
+  val(4, 5, 6, `IF(SUM(${range(H.W)})=0,"",IF($H$4<0,"RED",IF($C$4<=Project!$B$10,"GREEN",IF(MAX(${range(H.FEN)})>MAX(${range(H.PF)})+0.1/24,"ORANGE",IF(OR($H$4<2,AND(MAX(${range(H.FEN)})>=MAX(${range(H.PF)})-0.1/24,MAX(${range(H.VAR)})>0.1)),"YELLOW","GREEN")))))`)
   lab(4, 7, 7, 'BUFFER (h)')
   val(4, 8, 8, `IF(SUM(${range(H.W)})=0,"",ROUND((Project!$B$11-MAX(${range(H.FEN)}))*24,1))`, '0.0')
   lab(4, g0, g0 + 7, 'POSSESSION')
@@ -236,7 +236,7 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
     const mx = (c: string, fn: string) => `IFERROR(_xlfn.${fn}(${c},${cb},${code}),0)`
     const buf = `ROUND((Project!$B$11-${mx(fen, 'MAXIFS')})*24,1)`
     const wsum = `SUMPRODUCT((${cb}=${code})*${w})`
-    const lvlF = `IF(${wsum}=0,"",IF(${buf}<0,"RED",IF($C$4<=Project!$B$10,"GREEN",IF(${mx(fen, 'MAXIFS')}>${mx(pf, 'MAXIFS')}+0.1/24,"ORANGE",IF(OR(${buf}<2,${mx(vr, 'MAXIFS')}>0.1),"YELLOW","GREEN")))))`
+    const lvlF = `IF(${wsum}=0,"",IF(${buf}<0,"RED",IF($C$4<=Project!$B$10,"GREEN",IF(${mx(fen, 'MAXIFS')}>${mx(pf, 'MAXIFS')}+0.1/24,"ORANGE",IF(OR(${buf}<2,AND(${mx(fen, 'MAXIFS')}>=${mx(pf, 'MAXIFS')}-0.1/24,${mx(vr, 'MAXIFS')}>0.1)),"YELLOW","GREEN")))))`
     const dark = (c1: number, c2: number, v: ExcelJS.CellValue, size = 10, nf?: string, align: 'left' | 'center' = 'left') => {
       if (c2 > c1) ws.mergeCells(top, c1, top, c2)
       const x = ws.getCell(top, c1)
@@ -343,7 +343,7 @@ export function addForms(wb: ExcelJS.Workbook, g: ReturnType<typeof addGantt>, a
   const mx = (col: number, fn: string) => `IFERROR(_xlfn.${fn}(${R(col)},${R(2)},${cs}),0)`
   const buf = `ROUND((Project!$B$11-${mx(H.FEN, 'MAXIFS')})*24,1)`
   const known = `COUNTIF(Locations!$A$2:$A$60,${cs})>0`
-  const levelC = `IF(NOT(${known}),"",IF(${buf}<0,"RED",IF(Gantt!$C$4<=Project!$B$10,"GREEN",IF(${mx(H.FEN, 'MAXIFS')}>${mx(H.PF, 'MAXIFS')}+0.1/24,"ORANGE",IF(OR(${buf}<2,${mx(H.VAR, 'MAXIFS')}>0.1),"YELLOW","GREEN")))))`
+  const levelC = `IF(NOT(${known}),"",IF(${buf}<0,"RED",IF(Gantt!$C$4<=Project!$B$10,"GREEN",IF(${mx(H.FEN, 'MAXIFS')}>${mx(H.PF, 'MAXIFS')}+0.1/24,"ORANGE",IF(OR(${buf}<2,AND(${mx(H.FEN, 'MAXIFS')}>=${mx(H.PF, 'MAXIFS')}-0.1/24,${mx(H.VAR, 'MAXIFS')}>0.1)),"YELLOW","GREEN")))))`
   const c = form(wb, 'Shutdown Delay', 'Appendix C – Shutdown Delay Report', [
     { label: 'Project / Location' },
     { label: 'Revised completion', formula: `IF(${known},${mx(H.FEN, 'MAXIFS')},"")`, nf: DT },

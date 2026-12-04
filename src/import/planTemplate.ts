@@ -224,7 +224,7 @@ export async function parsePlanTemplate(data: ArrayBuffer | Uint8Array): Promise
   const end = toDate(get('Possession end'))
   if (!start || !end || end <= start) throw new ImportError('Project sheet: "Possession start" and "Possession end" must be dates with the end after the start.')
   const duration = Math.round(((end.getTime() - start.getTime()) / HOUR) * 100) / 100
-  const cutoff = toDate(get('Report cut-off (blank = possession start)'))
+  let cutoff = toDate(get('Report cut-off (blank = possession start)'))
   const name = text(get('Project name')) || 'Shutdown'
 
   // Locations
@@ -263,6 +263,8 @@ export async function parsePlanTemplate(data: ArrayBuffer | Uint8Array): Promise
     gs.getRow(5).eachCell((c, i) => gh.set(norm(text(plain(c.value))), i))
     const cAS = gh.get('actual start') ?? 0, cAF = gh.get('actual finish') ?? 0, cPC = gh.get('% complete') ?? 0, cCA = gh.get('delay cause') ?? 0, cRM = gh.get('remarks') ?? 0
     const byRef = new Map(rows.filter((x) => x.ref).map((x) => [norm(x.ref), x]))
+    // the update time typed on the Gantt (yellow cell right of the chart) is the report time of the file
+    gs.getRow(4).eachCell((c, i) => { if (text(plain(c.value)).toUpperCase().startsWith('UPDATE TIME')) { const t = toDate(plain(gs.getRow(4).getCell(i + 1).value)); if (t) cutoff = t } })
     gs.eachRow((row, r) => {
       if (r < 7) return
       const pr = byRef.get(norm(text(plain(row.getCell(1).value))))
