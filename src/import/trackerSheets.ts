@@ -333,7 +333,7 @@ export function addForms(wb: ExcelJS.Workbook, g: ReturnType<typeof addGantt>, a
     { label: 'SAR Support Required', input: true },
     { label: 'Operational Impact', input: true },
     { label: 'Next Update', formula: `IF(${level}="","",Gantt!$C$4+${FREQ(level)})`, nf: DT },
-    { label: 'Status: Green / Yellow / Orange / Red', formula: `IF(${level}="","",${level}&"  ·  "&IF(MAX(${R(H.VAR)})>0.1,TEXT(MAX(${R(H.VAR)}),"0.0")&" h behind plan",IF(MIN(${R(H.VAR)})<-0.1,TEXT(-MIN(${R(H.VAR)}),"0.0")&" h ahead of plan","on time")))` },
+    { label: 'Status: Green / Yellow / Orange / Red', formula: `IF(${level}="","",${level}&"  ·  "&IF((MAX(${R(H.FEN)})-MAX(${R(H.PF)}))*24>0.1,TEXT((MAX(${R(H.FEN)})-MAX(${R(H.PF)}))*24,"0.0")&" h behind plan",IF((MAX(${R(H.FEN)})-MAX(${R(H.PF)}))*24<-0.1,TEXT(-(MAX(${R(H.FEN)})-MAX(${R(H.PF)}))*24,"0.0")&" h ahead of plan","on time")))` },
   ])
   lvlCF(d.ws, `B${d.rowOf['Status: Green / Yellow / Orange / Red']}`, `$B$${d.rowOf['Status: Green / Yellow / Orange / Red']}`)
 
