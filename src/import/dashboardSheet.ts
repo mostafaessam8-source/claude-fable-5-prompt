@@ -102,7 +102,7 @@ export function addDashboard(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, g: { H
       [9, `IF(${wsum}=0,"",SUMPRODUCT((${cb}=${code})*${w}*${pp})/${wsum})`, '0%'],
       [10, `IF(${wsum}=0,"",SUMPRODUCT((${cb}=${code})*${w}*${ap})/${wsum})`, '0%'],
       [11, `IF(${wsum}=0,"",(J${r}-I${r}))`, '+0.0%;-0.0%;0.0%'],
-      [12, `IF(${wsum}=0,"",IF(${buf}<0,"RED",IF(Gantt!$C$4<=Project!$B$10,"GREEN",IF(${mx(fen, 'MAXIFS')}>${mx(pf, 'MAXIFS')}+0.1/24,"RED","GREEN"))))`],
+      [12, `IF(${wsum}=0,"",IF(${buf}<0,"RED",IF(Gantt!$C$4<=Project!$B$10,"GREEN",IF(${mx(fen, 'MAXIFS')}>MAX(${pf})+0.1/24,"RED","GREEN"))))`],
       [3, `IF(Locations!$A$${k}="","",Locations!$F$${k})`],
     ]
     cells.forEach(([c, f, nf]) => {

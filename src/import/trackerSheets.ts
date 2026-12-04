@@ -239,7 +239,7 @@ export function addGantt(wb: ExcelJS.Workbook, { hours, acts, used, blocks: give
     const mx = (c: string, fn: string) => `IFERROR(_xlfn.${fn}(${c},${cb},${code}),0)`
     const buf = `ROUND((Project!$B$11-${mx(fen, 'MAXIFS')})*24,1)`
     const wsum = `SUMPRODUCT((${cb}=${code})*${w})`
-    const lvlF = `IF(${wsum}=0,"",IF(${buf}<0,"RED",IF($C$4<=Project!$B$10,"GREEN",IF(${mx(fen, 'MAXIFS')}>${mx(pf, 'MAXIFS')}+0.1/24,"RED","GREEN"))))`
+    const lvlF = `IF(${wsum}=0,"",IF(${buf}<0,"RED",IF($C$4<=Project!$B$10,"GREEN",IF(${mx(fen, 'MAXIFS')}>MAX(${pf})+0.1/24,"RED","GREEN"))))`
     const dark = (c1: number, c2: number, v: ExcelJS.CellValue, size = 10, nf?: string, align: 'left' | 'center' = 'left') => {
       if (c2 > c1) ws.mergeCells(top, c1, top, c2)
       const x = ws.getCell(top, c1)
@@ -346,7 +346,7 @@ export function addForms(wb: ExcelJS.Workbook, g: ReturnType<typeof addGantt>, a
   const mx = (col: number, fn: string) => `IFERROR(_xlfn.${fn}(${R(col)},${R(2)},${cs}),0)`
   const buf = `ROUND((Project!$B$11-${mx(H.FEN, 'MAXIFS')})*24,1)`
   const known = `COUNTIF(Locations!$A$2:$A$60,${cs})>0`
-  const levelC = `IF(NOT(${known}),"",IF(${buf}<0,"RED",IF(Gantt!$C$4<=Project!$B$10,"GREEN",IF(${mx(H.FEN, 'MAXIFS')}>${mx(H.PF, 'MAXIFS')}+0.1/24,"RED","GREEN"))))`
+  const levelC = `IF(NOT(${known}),"",IF(${buf}<0,"RED",IF(Gantt!$C$4<=Project!$B$10,"GREEN",IF(${mx(H.FEN, 'MAXIFS')}>MAX(${R(H.PF)})+0.1/24,"RED","GREEN"))))`
   const c = form(wb, 'Shutdown Delay', 'Appendix C – Shutdown Delay Report', [
     { label: 'Project / Location' },
     { label: 'Revised completion', formula: `IF(${known},${mx(H.FEN, 'MAXIFS')},"")`, nf: DT },

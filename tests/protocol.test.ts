@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { computeProject } from '../src/engine/schedule'
-import { levelOf, nextUpdate, worst } from '../src/protocol/status'
+import { lastPlanFinishH, levelOf, nextUpdate, worst } from '../src/protocol/status'
 import { at, project } from './helpers'
 
 describe('protocol status levels', () => {
@@ -20,11 +20,12 @@ describe('protocol status levels', () => {
     const over = computeProject(project([{ durationH: 50 }], { cutoff: at(0) })).locations[0] // the plan itself overruns the window
     expect(levelOf(over, true)).toBe('Red')
   })
-  it('a location that forecasts to finish earlier than planned stays green even if an activity slipped', () => {
-    const slip = [{ carried: 2 }] as never
-    expect(levelOf({ bufferToHandback: 8, variance: -3, activities: slip })).toBe('Green')
-    expect(levelOf({ bufferToHandback: 8, variance: 0, activities: slip })).toBe('Green')
-    expect(levelOf({ bufferToHandback: 8, variance: 2, activities: slip })).toBe('Red')
+  it('red only when later than the LAST planned finish of all locations', () => {
+    const loc = { bufferToHandback: 8, plannedFinishH: 19, forecastFinishH: 19.6 }
+    expect(levelOf(loc)).toBe('Red') // alone: 36 min after its own plan
+    expect(levelOf(loc, false, 48)).toBe('Green') // the last planned finish of all locations is hour 48: still early
+    expect(levelOf({ ...loc, forecastFinishH: 48.5 }, false, 48)).toBe('Red')
+    expect(lastPlanFinishH([{ plannedFinishH: 19 }, { plannedFinishH: 48 }, { plannedFinishH: 23 }])).toBe(48)
   })
   it('worst of several and the next update interval', () => {
     expect(worst(['Green', 'Orange', 'Yellow'])).toBe('Orange')
