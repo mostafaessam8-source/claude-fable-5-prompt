@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ar" dir="ltr">
 <head>
-<!-- P6 Web – Schedule Studio v2.9.1 (0003b25) – offline single-file build -->
+<!-- P6 Web – Schedule Studio v2.9.2 (fc22614) – offline single-file build -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>P6 Web – Schedule Studio</title>
@@ -1246,7 +1246,7 @@ body.arr-mode .arr-brk{height:16px;border-top:2px dashed #e67e22;position:relati
 (function (g) {
   'use strict';
   const P6 = g.P6;
-  P6.VERSION = '2.9.1'; P6.BUILD_DATE = '2026-11-24'; P6.COMMIT = '0003b25'; P6.OFFLINE = true;
+  P6.VERSION = '2.9.2'; P6.BUILD_DATE = '2026-11-24'; P6.COMMIT = 'fc22614'; P6.OFFLINE = true;
   P6.versionName = () => 'P6 Web – Schedule Studio v' + P6.VERSION + (P6.COMMIT && P6.COMMIT !== 'dev' ? ' (' + P6.COMMIT + ')' : '') + (P6.OFFLINE ? ' · Offline' : '');
   P6.offlineFile = () => 'P6-Web-v' + P6.VERSION + '-offline.html';
   document.title = P6.versionName();
@@ -1461,7 +1461,15 @@ body.arr-mode .arr-brk{height:16px;border-top:2px dashed #e67e22;position:relati
     for (const a of T('TASKRSRC')) {
       if (!taskIds.has(a.task_id)) continue;
       const mine = p.asg.find((q) => q.id === (+a.taskrsrc_id)); if (!mine) continue;
-      const act = num(a.act_reg_qty) + num(a.act_ot_qty), rem = num(a.remain_qty), tk = taskPct.get(+a.task_id);
+      let act = num(a.act_reg_qty) + num(a.act_ot_qty), rem = num(a.remain_qty); const tk = taskPct.get(+a.task_id);
+      // cost-loaded schedules: the cost lives on the assignment (target_cost) and is independent of units × rate-table price
+      const tcost = num(a.target_cost), acost = num(a.act_reg_cost) + num(a.act_ot_cost), rcost = num(a.remain_cost), rr0 = p.rsrc.find((q) => String(q.id) === String(a.rsrc_id));
+      if (tcost > 0 && mine.qty > 0) {
+        const price = tcost / mine.qty, tbl = rr0 ? P6.priceAt(rr0, tk.es) : 0;
+        if (Math.abs(price - tbl) > 1e-6 * Math.max(1, price)) { mine.price = Math.round(price * 1e6) / 1e6; act = acost / price; rem = rcost / price; }
+      } else if (tcost > 0 && !(mine.qty > 0)) {              // cost with no units → keep it as an expense so budget / earned value are not lost
+        tk.expenses = tk.expenses || []; tk.expenses.push({ id: ++p.nid, name: (rr0 ? rr0.name : 'Resource') + ' (cost)', vendor: '', budget: r2(tcost) }); tk.exp = (tk.expenses || []).reduce((s2, q) => s2 + (+q.budget || 0), 0);
+      }
       const auto = mine.qty * (tk.status === 'C' ? 1 : (tk.pct || 0) / 100);
       if (Math.abs(act - auto) > Math.max(0.5, mine.qty * 0.01)) { mine.manual = true; mine.act = r2(act); mine.rem = r2(rem); }
     }
