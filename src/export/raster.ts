@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { LayoutCard } from '../layout/LayoutCard'
 import type { SiteLayout } from '../layout/parse'
+import { trackPlanSvg } from '../layout/trackPlan'
 import type { CardsImage } from './siteLayouts'
 
 const W = 220, H = 190, GAP = 6
@@ -18,9 +19,7 @@ export function cardsSvg(layouts: SiteLayout[]) {
   return { svg, width: w, height: H }
 }
 
-/** Rasterise the cards to a PNG with the browser's canvas (3x for a crisp picture in Excel). */
-export async function cardsPng(layouts: SiteLayout[], scale = 3): Promise<CardsImage> {
-  const { svg, width, height } = cardsSvg(layouts)
+async function svgToPng(svg: string, width: number, height: number, scale: number): Promise<CardsImage> {
   const img = new Image()
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
   await img.decode()
@@ -31,4 +30,16 @@ export async function cardsPng(layouts: SiteLayout[], scale = 3): Promise<CardsI
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
   const blob = await new Promise<Blob>((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('PNG encoding failed'))), 'image/png'))
   return { data: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height }
+}
+
+/** Rasterise the cards to a PNG with the browser's canvas (3x for a crisp picture in Excel). */
+export async function cardsPng(layouts: SiteLayout[], scale = 3): Promise<CardsImage> {
+  const { svg, width, height } = cardsSvg(layouts)
+  return svgToPng(svg, width, height, scale)
+}
+
+/** The track movement plan picture of the dashboard. */
+export async function trackPlanPng(layouts: SiteLayout[], scale = 2): Promise<CardsImage> {
+  const { svg, width, height } = trackPlanSvg(layouts)
+  return svgToPng(svg, width, height, scale)
 }

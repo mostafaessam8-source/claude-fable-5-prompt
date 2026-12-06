@@ -19,12 +19,16 @@ export const LEVEL_INFO: Record<Level, { label: string; trigger: string; require
 
 /** The level of one location: the worst thing that is true of it. */
 /** `notStarted`: the report time is not past the possession start yet: nothing can have slipped, so a plan that fits the window is Green (even a tight one). */
-export function levelOf(l: Pick<LocationResult, 'bufferToHandback' | 'variance' | 'activities'>, notStarted = false): Level {
+export function levelOf(l: Pick<LocationResult, 'bufferToHandback' | 'plannedFinishH' | 'forecastFinishH'>, notStarted = false, lastPlanFinishH?: number): Level {
   if (l.bufferToHandback < 0) return 'Red' // the forecast finish is past the handback
   if (notStarted) return 'Green'
-  if (l.variance > 0.1) return 'Orange' // the location forecasts later than planned: an actual delay
-  const early = l.bufferToHandback < 2 || l.activities.some((a) => a.carried > 0.1) // some activity is already slipping, though the location finish is not yet moved
-  return early ? 'Yellow' : 'Green'
+  // two codes only: Red when the location is forecast to finish later than the LAST planned finish of all locations; Green while it finishes before that
+  return l.forecastFinishH > (lastPlanFinishH ?? l.plannedFinishH) + 0.1 ? 'Red' : 'Green'
+}
+
+/** The last planned finish of all locations (hours since the possession start). */
+export function lastPlanFinishH(locs: Pick<LocationResult, 'plannedFinishH'>[]): number {
+  return locs.reduce((m, l) => Math.max(m, l.plannedFinishH), 0)
 }
 
 /** The worst level of several. */

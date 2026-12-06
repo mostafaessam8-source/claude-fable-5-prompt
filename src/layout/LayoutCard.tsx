@@ -15,7 +15,7 @@ export function LayoutCard({ layout }: { layout: SiteLayout }) {
   const bandGap = tracks.length === 1 ? 0 : tracks.length === 2 ? 4 : 3
   const trackTop = 94 - (tracks.length * bandH + (tracks.length - 1) * bandGap) / 2
   const left = layout.cells != null ? `${layout.cells} ${unit(layout.kind, layout.cells)}`.toUpperCase() : `${pipe ? 'PIPES' : 'CELLS'}: -`
-  const lenText = layout.length ? `  ·  L ${layout.length}`.toUpperCase() : ''
+  const lenText = layout.length ? (/\dx\d|\d\s*x\s*\d/i.test(layout.length) ? `  ·  ${layout.length} m` : `  ·  L ${layout.length}`).toUpperCase() : ''
   const right = [layout.otmp, layout.station].filter(Boolean).join(' – ')
   return (
     <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block', background: C.tint1 }} role="img"
@@ -71,12 +71,8 @@ export function LayoutCard({ layout }: { layout: SiteLayout }) {
         </g>
       ))}
 
-      {/* flow arrow */}
-      <g stroke={C.black} fill={C.black}>
-        <line x1={60} x2={152} y1={H - CAP - 22} y2={H - CAP - 22} strokeWidth={1.5} />
-        <polygon points={`158,${H - CAP - 22} 150,${H - CAP - 26} 150,${H - CAP - 18}`} />
-      </g>
-      <text x={106} y={H - CAP - 26} textAnchor="middle" fontSize={7} fontWeight={700} fill={C.black}>FLOW</text>
+      {/* trains run both ways on the track: a label, no arrow */}
+      <text x={W / 2} y={H - CAP - 12} textAnchor="middle" fontSize={7} fontWeight={700} letterSpacing={1} fill={C.black}>TRAIN MOVEMENT</text>
 
       {/* caption bar */}
       <rect y={H - CAP} width={W} height={CAP} fill={C.black} />

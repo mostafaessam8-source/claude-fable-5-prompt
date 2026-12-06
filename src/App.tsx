@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { computeProject } from './engine/schedule'
 import { exportXlsx } from './export'
-import { cardsPng } from './export/raster'
+import { cardsPng, trackPlanPng } from './export/raster'
+import { tk } from './layout/parse'
 import { ImportError, parseWorkbook } from './import/parse'
 import { LayoutForm } from './layout/LayoutForm'
 import { LinksReview } from './links/LinksReview'
@@ -206,8 +207,9 @@ export function App() {
     setError(null)
     try {
       // each culvert's site layout card (the same picture as the report's cover) goes on its Gantt page
-      const cards = withProject && project ? await Promise.all(layouts.map((l) => cardsPng([l]).catch(() => undefined))) : undefined
-      const bytes = withProject && project ? await buildPlanTemplate(project, layouts, cards) : await buildPlanTemplate()
+      const cards = withProject && project ? await Promise.all(layouts.map((l) => cardsPng([{ ...l, chainage: tk(l.chainage) }]).catch(() => undefined))) : undefined
+      const trackPlan = withProject && project?.settings.shutdown?.trackPlan ? await trackPlanPng(layouts).catch(() => undefined) : undefined
+      const bytes = withProject && project ? await buildPlanTemplate(project, layouts, cards, trackPlan) : await buildPlanTemplate()
       download(withProject && project ? `${project.settings.projectName.replace(/[^\w.-]+/g, '_') || 'Shutdown'}_SAR_Plan_Template.xlsx` : 'SAR_Shutdown_Plan_Template.xlsx', bytes as BlobPart, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     } catch (e) {
       setError(`Could not make the template: ${(e as Error).message}`)

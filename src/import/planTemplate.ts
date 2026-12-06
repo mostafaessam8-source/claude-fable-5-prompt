@@ -5,8 +5,9 @@
  * Lists, and the blank protocol forms (Appendix B, C, D). `parsePlanTemplate` reads it back into a project.
  */
 import ExcelJS from 'exceljs'
+import JSZip from 'jszip'
 import { computeProject } from '../engine/schedule'
-import { composeName, composeScope, KINDS, type CulvertKind, type SiteLayout } from '../layout/parse'
+import { composeName, composeScope, KINDS, tk, type CulvertKind, type SiteLayout } from '../layout/parse'
 import { lagToKeepStart, linksOf, splitDateTime } from '../links/edit'
 import type { ActivityInput, ExtraLink, Project, Rel } from '../model/types'
 import { DELAY_CAUSES } from '../protocol/lists'
@@ -15,7 +16,7 @@ import { LEVELS, LEVEL_INFO } from '../protocol/status'
 import { box, center, font, left, solid } from '../export/styles'
 import type { CardsImage } from '../export/siteLayouts'
 import { addDashboard } from './dashboardSheet'
-import { addForms, addGantt, type GanttBlock } from './trackerSheets'
+import { addForms, addGantt, colName, type GanttBlock } from './trackerSheets'
 import { date, ImportError, isBlank, num, plain, text, addUnits } from './cells'
 
 export const PLAN_MARK = 'SAR SHUTDOWN PLAN TEMPLATE'
@@ -26,7 +27,7 @@ const SHEETS = { project: 'Project', locations: 'Locations', plan: 'Plan', lists
 
 const PLAN_HEAD = ['Location', 'Ref', 'Activity', 'Line', 'Crew / Team', 'Equipment', 'Manpower (nos.)', 'Predecessors', 'Start', 'Finish', 'Duration (h)', 'Hold point / inspection', 'SAR attends (Yes/No)', 'Delay cause', 'Actual start', 'Actual finish', '% complete', 'Remarks']
 const PLAN_W = [10, 11, 46, 8, 14, 30, 11, 22, 17, 17, 10, 38, 11, 26, 17, 17, 10, 30]
-const LOC_HEAD = ['Code', 'Chainage', 'Type (cell / pipe)', 'Count', 'Length', 'Lines', 'OTMP / TSO', 'Station']
+const LOC_HEAD = ['Code', 'Chainage', 'Type (cell / pipe)', 'Count', 'Approx Dimensions W x H x L* (m)', 'Lines', 'OTMP / TSO', 'Station']
 const DT = 'dd-mmm-yyyy hh:mm'
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -40,7 +41,7 @@ function banner(ws: ExcelJS.Worksheet, title: string, width: number) {
 }
 
 /** The template, empty (a worked example of two rows) or filled from a project. */
-export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[], cards?: (CardsImage | undefined)[]): Promise<Uint8Array> {
+export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[], cards?: (CardsImage | undefined)[], trackPlan?: CardsImage): Promise<Uint8Array> {
   const wb = new ExcelJS.Workbook()
   wb.creator = 'SAR Possession Tracker'
   const st = project?.settings
@@ -63,7 +64,7 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
     ['Contractor Responsible Manager', st?.shutdown?.manager ?? ''],
     ['Possession start', d0, DT],
     ['Possession end', st?.possessionEnd ?? addUnits(d0, 48, 'hours'), DT],
-    ['Report cut-off (blank = possession start)', st && !st.cutoffDefaulted ? st.cutoff : null, DT],
+    ['Report cut-off (blank = possession start)', null, DT], // the update time is the yellow UPDATE TIME cell of the Gantt
     ['Function', st?.shutdown?.doc?.fn ?? DOC_DEFAULTS.fn],
     ['Department', st?.shutdown?.doc?.dept ?? DOC_DEFAULTS.dept],
     ['Document title', st?.shutdown?.doc?.title ?? DOC_DEFAULTS.title],
@@ -83,12 +84,20 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
 
   // ---- Locations ----
   const ls = wb.addWorksheet(SHEETS.locations, { views: [{ state: 'frozen', ySplit: 1 }] })
-  ls.columns = LOC_HEAD.map((h, i) => ({ header: h, width: [10, 14, 16, 8, 10, 28, 22, 18][i] }))
+  ls.columns = LOC_HEAD.map((h, i) => ({ header: h, width: [10, 14, 16, 8, 26, 28, 22, 18][i] }))
   const lay: SiteLayout[] = layouts ?? [
     { code: 'C290', chainage: 'KM 338+866', cells: 1, kind: 'cell', length: '23 m', lines: 'Main Line 1 & Main Line 3', otmp: 'TSO', station: 'Station 29' },
     { code: 'C291', chainage: 'KM 339+790', cells: 3, kind: 'cell', length: '21 m', lines: 'Main Line 1 & Main Line 3', otmp: 'TSO', station: 'Station 29' },
   ]
   lay.forEach((l) => ls.addRow([l.code, l.chainage, l.kind, l.cells, l.length, l.lines, l.otmp, l.station]))
+  // helper for the forms and the dashboard: "C290 · TK 338+866" (the chainage as TK, track kilometre)
+  ls.getColumn(10).width = 26
+  const lh = ls.getCell(1, 10); lh.value = 'Label (automatic)'; lh.fill = solid('#768692'); lh.font = font('#FFFFFF', 10, true); lh.alignment = center; lh.border = box
+  for (let r = 2; r <= 60; r++) { const x = ls.getCell(r, 10); x.value = { formula: `IF($A${r}="","",$A${r}&"  ·  "&IF(LEFT(TRIM($B${r}),2)="KM","TK"&MID(TRIM($B${r}),3,99),$B${r}))` }; x.font = font('#6B7B80', 9) }
+  // the drop-down of the Shutdown Delay form: the Project / Location text of every culvert
+  ls.getColumn(11).width = 60
+  const kh = ls.getCell(1, 11); kh.value = 'Report label (automatic)'; kh.fill = solid('#768692'); kh.font = font('#FFFFFF', 10, true); kh.alignment = center; kh.border = box
+  for (let r = 2; r <= 60; r++) { const x = ls.getCell(r, 11); x.value = { formula: `IF($A${r}="","",IFERROR(MID(Project!$B$4,FIND("–",Project!$B$4)+2,200),Project!$B$4)&"  —  Culvert "&$J${r})` }; x.font = font('#6B7B80', 9) }
   ls.getRow(1).eachCell((c) => { c.fill = solid(TEAL); c.font = font('#FFFFFF', 10, true); c.alignment = center; c.border = box })
   for (let r = 2; r <= Math.max(lay.length + 1, 12); r++) for (let c = 1; c <= 8; c++) { const x = ls.getCell(r, c); x.fill = solid('#FFF2CC'); x.border = box }
   for (let r = 2; r <= 60; r++) ls.getCell(r, 3).dataValidation = { type: 'list', allowBlank: true, formulae: ['"cell,pipe"'] }
@@ -119,6 +128,9 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
     out.push(['C290', 'C290-01', 'Track removal & evacuation of panels', 'Line 1', 'Track 1', 'Forklift 16 ton / Loader / Compactor', null, '', t(1), t(2), 1, '', '', '', null, null, null, ''])
     out.push(['C290', 'C290-02', 'Ballast removal', '', 'OTC', '', null, 'C290-01', t(2), t(4), 2, 'HP-1 Excavation to formation level', 'Yes', '', null, null, null, ''])
   }
+  // the contractor's updates (delay cause, actual start / finish, % complete, remarks) live in the yellow cells of the Gantt: they are written there below, not in this sheet
+  const updates = out.map((row) => ({ cause: row[13], as: row[14], af: row[15], pct: row[16], remarks: row[17] }))
+  if (project) out.forEach((row) => { row[13] = ''; row[14] = null; row[15] = null; row[16] = null; row[17] = '' })
   out.forEach((row) => pl.addRow(row))
   const lastRow = Math.max(out.length + 1, 301)
   for (let r = 2; r <= lastRow; r++) {
@@ -137,14 +149,33 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
   const acts = Math.max(150, (project ? project.locations.reduce((n, l) => n + l.activities.length, 0) : 0) + 30)
   const hours = Math.min(168, Math.max(24, Math.ceil(project ? (project.settings.unit === 'days' ? project.settings.duration * 24 : project.settings.duration) : 48)))
   const used = project ? project.locations.reduce((n, l) => n + l.activities.length, 0) : 40
+  const tkLay = (l: SiteLayout): SiteLayout => ({ ...l, chainage: tk(l.chainage) })
   // one header block (name, site layout card, figures) per culvert; the Gantt prints one culvert per page
   let at = 0
   const blocks: GanttBlock[] = project
-    ? project.locations.map((l, i) => { const b = { start: at, code: lay[i]?.code ?? '', title: `${(lay[i] ? composeName(lay[i]) : l.name).toUpperCase()}${lay[i] && composeScope(lay[i]) ? `   ·   ${composeScope(lay[i])}` : ''}`, card: cards?.[i] }; at += l.activities.length; return b })
-    : [{ start: 0, code: lay[0]?.code ?? 'C290', title: `${composeName(lay[0]).toUpperCase()}   ·   ${composeScope(lay[0])}`, card: cards?.[0] }]
+    ? project.locations.map((l, i) => { const b = { start: at, code: lay[i]?.code ?? '', title: `${(lay[i] ? composeName(tkLay(lay[i])) : l.name).toUpperCase()}${lay[i] && composeScope({ ...lay[i], length: '' }) ? `   ·   ${composeScope({ ...lay[i], length: '' })}` : ''}`, card: cards?.[i] }; at += l.activities.length; return b })
+    : [{ start: 0, code: lay[0]?.code ?? 'C290', title: `${composeName(tkLay(lay[0])).toUpperCase()}   ·   ${composeScope({ ...lay[0], length: '' })}`, card: cards?.[0] }]
   const g = addGantt(wb, { hours, acts, used, blocks })
-  addDashboard(wb, dash, g, lay, cards)
-  addForms(wb, g, acts, { ref: project ? `${lay[0]?.code || 'L1'}-01` : 'C290-01', code: lay[0]?.code ?? 'C290' })
+  if (project) {
+    const gws = wb.getWorksheet('Gantt')!
+    updates.forEach((u, i) => {
+      const r = g.rowOf(i)
+      if (u.as) gws.getCell(r, g.IN.AS).value = u.as as Date
+      if (u.af) gws.getCell(r, g.IN.AF).value = u.af as Date
+      if (u.pct !== null && u.pct !== undefined && u.pct !== '') gws.getCell(r, g.IN.PC).value = u.pct as number
+      if (u.cause) gws.getCell(r, g.IN.CA).value = u.cause as string
+      if (u.remarks) gws.getCell(r, g.IN.RM).value = u.remarks as string
+    })
+    const st0 = project.settings
+    if (!st0.cutoffDefaulted) gws.getCell(4, g.IN.AF).value = st0.cutoff // the update time of this file
+  }
+  // the delay cause as typed on the Gantt (outside the print area) or, when empty, in this sheet: what the forms read
+  pl.getColumn(19).width = 22
+  const sh = pl.getCell(1, 19); sh.value = 'Delay cause (effective)'; sh.fill = solid('#768692'); sh.font = font('#FFFFFF', 10, true); sh.alignment = center; sh.border = box
+  for (let i = 0; i < acts; i++) { const r = 2 + i; const x = pl.getCell(r, 19); x.value = { formula: `IF(Gantt!$${colName(g.IN.CA)}$${g.rowOf(i)}<>"",Gantt!$${colName(g.IN.CA)}$${g.rowOf(i)},IF($N${r}="","",$N${r}))` }; x.font = font('#6B7B80', 9) }
+  addDashboard(wb, dash, g, lay, cards, trackPlan)
+  const pxJs = (() => { const n = project?.settings.projectName ?? ''; const i = n.indexOf('–'); return (i >= 0 ? n.slice(i + 1) : n).trim() })()
+  addForms(wb, g, acts, { code: lay[0]?.code ?? 'C290', label: `${pxJs}  —  Culvert ${lay[0]?.code ?? 'C290'}  ·  ${tk(lay[0]?.chainage ?? '')}` })
   wb.calcProperties = { fullCalcOnLoad: true }
   // ---- Lists ----
   const li = wb.addWorksheet(SHEETS.lists)
@@ -156,14 +187,18 @@ export async function buildPlanTemplate(project?: Project, layouts?: SiteLayout[
   LEVELS.forEach((l, i) => { const c = li.getCell(i + 2, 3); c.value = LEVEL_INFO[l].label; c.fill = solid(LEVEL_INFO[l].bg); c.font = font(LEVEL_INFO[l].fg, 10, true) })
 
   // tab order: what is printed first (in printing order), then the settings / data sheets
-  const ORDER = ['Dashboard', 'Gantt', 'Status Update', 'Delay Notification', 'Recovery Plan', SHEETS.project, SHEETS.locations, SHEETS.plan, SHEETS.lists]
+  const ORDER = ['Dashboard', 'Gantt', 'Status Update', 'Shutdown Delay', SHEETS.project, SHEETS.locations, SHEETS.plan, SHEETS.lists]
   ORDER.forEach((n, i) => {
     const w = wb.getWorksheet(n)
     if (!w) return
     ;(w as unknown as { orderNo: number }).orderNo = i
-    w.properties.tabColor = { argb: i < 5 ? 'FF00778B' : 'FF8A9AA0' }
+    w.properties.tabColor = { argb: i < 4 ? 'FF00778B' : 'FF8A9AA0' }
   })
-  return new Uint8Array(await wb.xlsx.writeBuffer())
+  // ExcelJS writes print areas as $A1:$BI246; make every reference absolute so Excel and LibreOffice both keep the print area (the update columns right of the Gantt stay out of it)
+  const zip = await JSZip.loadAsync(await wb.xlsx.writeBuffer())
+  const wbx = await zip.file('xl/workbook.xml')!.async('string')
+  zip.file('xl/workbook.xml', wbx.replace(/(<definedName name="_xlnm\.Print_Area"[^>]*>)([^<]*)(<)/g, (_m, a: string, ref: string, c: string) => `${a}${ref.replace(/\$([A-Z]+)(\d+)/g, '$$$1$$$2')}${c}`))
+  return new Uint8Array(await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }))
 }
 
 /** Is this workbook the SAR plan template? (Its Project sheet carries the mark.) */
@@ -205,7 +240,7 @@ export async function parsePlanTemplate(data: ArrayBuffer | Uint8Array): Promise
   const end = toDate(get('Possession end'))
   if (!start || !end || end <= start) throw new ImportError('Project sheet: "Possession start" and "Possession end" must be dates with the end after the start.')
   const duration = Math.round(((end.getTime() - start.getTime()) / HOUR) * 100) / 100
-  const cutoff = toDate(get('Report cut-off (blank = possession start)'))
+  let cutoff = toDate(get('Report cut-off (blank = possession start)'))
   const name = text(get('Project name')) || 'Shutdown'
 
   // Locations
@@ -236,6 +271,31 @@ export async function parsePlanTemplate(data: ArrayBuffer | Uint8Array): Promise
       start: toDate(g('Start')), finish: toDate(g('Finish')), dur: num(g('Duration (h)')), hold: text(g('Hold point / inspection')), sar: norm(text(g('SAR attends (Yes/No)'))), cause: text(g('Delay cause')),
       as: toDate(g('Actual start')), af: toDate(g('Actual finish')), pct: num(g('% complete')), remarks: text(g('Remarks')) })
   })
+
+  // updates typed on the Gantt sheet (yellow cells right of the chart, not printed) win over the Plan sheet's actual columns
+  const gs = wb.getWorksheet('Gantt')
+  if (gs) {
+    const gh = new Map<string, number>()
+    gs.getRow(5).eachCell((c, i) => gh.set(norm(text(plain(c.value))), i))
+    const cAS = gh.get('actual start') ?? 0, cAF = gh.get('actual finish') ?? 0, cPC = gh.get('% complete') ?? 0, cCA = gh.get('delay cause') ?? 0, cRM = gh.get('remarks') ?? 0
+    const byRef = new Map(rows.filter((x) => x.ref).map((x) => [norm(x.ref), x]))
+    // the update time typed on the Gantt (yellow cell right of the chart) is the report time of the file
+    gs.getRow(4).eachCell((c, i) => { if (text(plain(c.value)).toUpperCase().startsWith('UPDATE TIME')) { const t = toDate(plain(gs.getRow(4).getCell(i + 1).value)); if (t) cutoff = t } })
+    gs.eachRow((row, r) => {
+      if (r < 7) return
+      // the Ref cell is a formula over the Plan row: read the Plan row number from it (works without cached results), else use the shown Ref
+      const rv = row.getCell(1).value as { formula?: string } | null
+      const fm = rv && typeof rv === 'object' && rv.formula ? rv.formula.match(/Plan!\$B(\d+)/) : null
+      const pr = fm ? rows.find((x) => x.r === Number(fm[1])) : byRef.get(norm(text(plain(row.getCell(1).value))))
+      if (!pr) return
+      const v = (c: number) => (c ? plain(row.getCell(c).value) : null)
+      const a = toDate(v(cAS)); if (a) pr.as = a
+      const f = toDate(v(cAF)); if (f) pr.af = f
+      const pc = num(v(cPC)); if (pc != null) pr.pct = pc
+      const ca = text(v(cCA)); if (ca) pr.cause = ca
+      const rm = text(v(cRM)); if (rm) pr.remarks = rm
+    })
+  }
 
   const hoursOf = (d: Date) => Math.round(((d.getTime() - start.getTime()) / HOUR) * 60) / 60
   const locations = layouts.map((l) => ({ name: composeName(l), scope: composeScope(l), activities: [] as ActivityInput[] }))

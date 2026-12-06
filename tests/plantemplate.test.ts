@@ -49,14 +49,42 @@ describe('SAR plan template', () => {
     const ExcelJS = (await import('exceljs')).default
     const wb = new ExcelJS.Workbook()
     await wb.xlsx.load((await buildPlanTemplate()) as unknown as ArrayBuffer)
-    expect(wb.worksheets.map((w) => w.name)).toEqual(['Dashboard', 'Gantt', 'Status Update', 'Delay Notification', 'Recovery Plan', 'Project', 'Locations', 'Plan', 'Lists'])
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['Dashboard', 'Gantt', 'Status Update', 'Shutdown Delay', 'Project', 'Locations', 'Plan', 'Lists'])
     const f = (ws: string, a: string) => (wb.getWorksheet(ws)!.getCell(a).value as { formula?: string }).formula
     expect(f('Gantt', 'C4')).toMatch(/NOW\(\)/)
     expect(f('Gantt', 'G9')).toMatch(/Plan!/) // row 7 is the culvert's header block, its first activity starts under it
     expect(f('Status Update', 'B9')).toMatch(/SUMPRODUCT/)
-    expect(wb.getWorksheet('Delay Notification')!.getCell('B6').value).toBe('C290-01')
+    expect(wb.getWorksheet('Shutdown Delay')!.getCell('B6').value).toMatch(/Culvert C290/)
     for (const w of wb.worksheets) expect(w.pageSetup.paperSize).toBe(9) // every sheet prints on A4
     expect(wb.getWorksheet('Gantt')!.pageSetup.fitToWidth).toBe(1)
+  }, 60000)
+  it('updates typed on the Gantt (outside the print area) are read back and win over the Plan sheet', async () => {
+    const x = await buildPlanTemplate()
+    const wb = new (await import('exceljs')).default.Workbook()
+    await wb.xlsx.load(x as unknown as ArrayBuffer)
+    const g = wb.getWorksheet('Gantt')!
+    // find the update columns by their headers, and the first activity row (its Ref is a formula: give it the result Excel would have cached)
+    const cols = new Map<string, number>()
+    g.getRow(5).eachCell((c, i) => cols.set(String(c.value), i))
+    expect([...cols.keys()]).toEqual(expect.arrayContaining(['ACTUAL START', 'ACTUAL FINISH', '% COMPLETE', 'DELAY CAUSE', 'REMARKS']))
+    const refCell = g.getCell(9, 1)
+    refCell.value = { formula: String((refCell.value as { formula: string }).formula), result: 'C290-01' } as never
+    g.getCell(4, cols.get('ACTUAL START')! + 0).value = 'UPDATE TIME ▸'
+    g.getCell(4, cols.get('ACTUAL START')! + 1).value = new Date(Date.UTC(2026, 11, 4, 6, 0))
+    g.getCell(9, cols.get('ACTUAL START')!).value = new Date(Date.UTC(2026, 11, 4, 0, 30))
+    g.getCell(9, cols.get('% COMPLETE')!).value = 0.5
+    g.getCell(9, cols.get('DELAY CAUSE')!).value = 'Weather'
+    g.getCell(9, cols.get('REMARKS')!).value = 'typed on the Gantt'
+    const back = new Uint8Array(await wb.xlsx.writeBuffer())
+    const { project } = await parsePlanTemplate(back)
+    const a = project.locations[0].activities[0]
+    expect(a.pct).toBe(0.5)
+    expect(project.settings.cutoff).toEqual(new Date(Date.UTC(2026, 11, 4, 6, 0)))
+    expect(project.settings.cutoffDefaulted).toBe(false)
+    expect(a.delayCause).toBe('Weather')
+    expect(a.remarks).toBe('typed on the Gantt')
+    expect(a.actualStartDate).toEqual(new Date(Date.UTC(2026, 11, 4)))
+    expect(a.actualStartTime).toBeCloseTo(0.5, 6)
   }, 60000)
   it('refuses other workbooks', async () => {
     expect(await isPlanTemplate(FIXTURE)).toBe(false)
