@@ -195,7 +195,15 @@
     for (const a of T('TASKRSRC')) {
       if (!taskIds.has(a.task_id)) continue;
       const mine = p.asg.find((q) => q.id === (+a.taskrsrc_id)); if (!mine) continue;
-      const act = num(a.act_reg_qty) + num(a.act_ot_qty), rem = num(a.remain_qty), tk = taskPct.get(+a.task_id);
+      let act = num(a.act_reg_qty) + num(a.act_ot_qty), rem = num(a.remain_qty); const tk = taskPct.get(+a.task_id);
+      // cost-loaded schedules: the cost lives on the assignment (target_cost) and is independent of units × rate-table price
+      const tcost = num(a.target_cost), acost = num(a.act_reg_cost) + num(a.act_ot_cost), rcost = num(a.remain_cost), rr0 = p.rsrc.find((q) => String(q.id) === String(a.rsrc_id));
+      if (tcost > 0 && mine.qty > 0) {
+        const price = tcost / mine.qty, tbl = rr0 ? P6.priceAt(rr0, tk.es) : 0;
+        if (Math.abs(price - tbl) > 1e-6 * Math.max(1, price)) { mine.price = Math.round(price * 1e6) / 1e6; act = acost / price; rem = rcost / price; }
+      } else if (tcost > 0 && !(mine.qty > 0)) {              // cost with no units → keep it as an expense so budget / earned value are not lost
+        tk.expenses = tk.expenses || []; tk.expenses.push({ id: ++p.nid, name: (rr0 ? rr0.name : 'Resource') + ' (cost)', vendor: '', budget: r2(tcost) }); tk.exp = (tk.expenses || []).reduce((s2, q) => s2 + (+q.budget || 0), 0);
+      }
       const auto = mine.qty * (tk.status === 'C' ? 1 : (tk.pct || 0) / 100);
       if (Math.abs(act - auto) > Math.max(0.5, mine.qty * 0.01)) { mine.manual = true; mine.act = r2(act); mine.rem = r2(rem); }
     }
