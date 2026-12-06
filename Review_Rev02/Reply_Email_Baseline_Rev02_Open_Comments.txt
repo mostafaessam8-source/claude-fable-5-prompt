@@ -1,0 +1,42 @@
+Subject: RE: Baseline Schedule – Extension of the Existing Rail Monitoring System in HEET – Remaining comments on Rev 02
+
+To: Saud Alqahtani
+Cc: Kiron Vijayaraghavan; Mohammed S. Mohsen; Moaaz A. Alamoudi; Akbar H. Mohammed; Abdulhadi Al Nasser; Riyaj Ahamed; Sabahuddin Ahmed
+
+Dear Saud,
+
+Thank you for the updated baseline (BEN-26-911-SCH-01 Rev 02, 02-Dec-2026). We checked the XER against Kiron's comments of 1-Dec-2026.
+
+Closed:
+• Constraints: none remain in the file.
+• Procurement: all "Place PO & supplier kick-off" activities and the sweet-sand activity are now linked to "SAR review & approval – IFC package (IFC approved)".
+• % Complete type: all task-dependent activities are Physical.
+• Completion date: Taking-Over and the project finish are 15-Nov-2027, as required.
+
+Still open – please correct before the official submission:
+
+1. Critical path is still broken in three places
+• PRM-1110 (Permit 1 request) is critical, but PRM-1120 (Permit 1 review) is not, and SRV-1220 (survey) is critical again afterwards.
+• SUB-1307 (Preliminary design submittal) is critical, but APR-1307 (Preliminary design review) is not, and DSN-1320 (IFC package submission) is critical again afterwards.
+• Cause: the SAR reviews are on the 7-day calendar and finish on Thursday, while the next activity starts on Sunday. P6 counts Friday and Saturday (16 h) as float on the review.
+• Please fix this so that the longest path runs from NTP to Taking-Over without gaps. One option is to put the SAR reviews on the SAR office calendar (Sun–Thu) with 10 working days. This is about 14 calendar days and also meets clause 4.2.2(b) of the contract (minimum 10 working days).
+• After the fix, please run F9 and show the Longest Path filter with no gaps.
+
+2. Budget does not match the contract
+• Budgeted total cost in the XER and PDF is 8,304,950.92. The contract value (revised BoQ, Annex 3) is 8,083,110.92. The difference is +221,840.00.
+• The difference is on the documentation activities:
+  – DOC-5010: 191,750.00
+  – DOC-5020: 73,750.00
+  – DOC-5030: 73,750.00
+  – DOC-5050: 19,175.00
+• Please correct the BoQ mapping so that the total equals 8,083,110.92 and send the updated BoQ mapping together with the schedule.
+
+3. Currency
+• The cost in the PDF is shown in "$". Please set the project currency to SAR.
+
+4. Resubmission
+• Please resubmit as Rev 03 with a new DTF and RFA, together with the updated BoQ mapping, after the points above are closed.
+
+Best regards,
+Mostafa E. Nasar
+Saudi Arabia Railways (SAR)
