@@ -22,7 +22,23 @@ Still open – please correct before the official submission:
 • Please fix this so that the longest path runs from NTP to Taking-Over without gaps. One option is to put the SAR reviews on the SAR office calendar (Sun–Thu) with 10 working days. This is about 14 calendar days and also meets clause 4.2.2(b) of the contract (minimum 10 working days).
 • After the fix, please run F9 and show the Longest Path filter with no gaps.
 
-2. Budget does not match the contract
+2. Permit 2 is not on the critical path
+• "Permit 2 – prepare & submit work permit request for execution" (PRM-2110) has about 17 days of total float and "SAR review & issue Permit 2" (PRM-2120) about 28 days. The mobilization for works (MOB-3010) has about 16 days.
+• The IFC approval, Permit 2 and the start of execution should be on the longest path. Please correct the logic and durations so that Permit 2 is critical.
+
+3. Long-lead items are not on the critical path
+• Only LL-01 (DSS cable) is critical. The other eight long-lead items have float on their purchase order, manufacture, shipping, customs and delivery activities:
+  – LL-02 FO cable: about 10 to 15 days
+  – LL-03 TDR coaxial cable: about 20 to 35 days
+  – LL-04 TDR system: about 57 to 88 days
+  – LL-05 Weather station: about 84 to 131 days
+  – LL-06 Communication modules: about 92 to 143 days
+  – LL-07 UPS and panels: about 62 to 100 days
+  – LL-08 Cloud hardware: about 77 to 122 days
+  – LL-09 FO closures: about 16 to 30 days
+• Please show all long-lead items (LL-01 to LL-09) on the critical path, without constraints, so that each item is delivered when it is needed. The manufacture and shipping durations must be supported by supplier lead-time letters.
+
+4. Budget does not match the contract
 • Budgeted total cost in the XER and PDF is 8,304,950.92. The contract value (revised BoQ, Annex 3) is 8,083,110.92. The difference is +221,840.00.
 • The difference is on the documentation activities:
   – DOC-5010: 191,750.00
@@ -31,10 +47,10 @@ Still open – please correct before the official submission:
   – DOC-5050: 19,175.00
 • Please correct the BoQ mapping so that the total equals 8,083,110.92 and send the updated BoQ mapping together with the schedule.
 
-3. Currency
+5. Currency
 • The cost in the PDF is shown in "$". Please set the project currency to SAR.
 
-4. Resubmission
+6. Resubmission
 • Please resubmit as Rev 03 with a new DTF and RFA, together with the updated BoQ mapping, after the points above are closed.
 
 Best regards,
