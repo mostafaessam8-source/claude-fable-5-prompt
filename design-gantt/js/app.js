@@ -232,7 +232,9 @@
       var r = await X.build(zip, S.model, { scale: S.scale, sourceName: S.name });
       var blob = new Blob([r.bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       var a = document.createElement('a');
-      a.href = URL.createObjectURL(blob); a.download = S.name.replace(/\.xls[xm]$/i, '') + '_Gantt.xlsx';
+      a.href = URL.createObjectURL(blob); var dn = new Date(), stamp = dn.getFullYear() + '-' + ('0' + (dn.getMonth() + 1)).slice(-2) + '-' + ('0' + dn.getDate()).slice(-2);
+      // base name without an earlier export's suffixes (…_Gantt, _LATEST, an old date), then today's date: SAR_ESS_Design_Submission_Tracker_2026-12-07.xlsx
+      a.download = S.name.replace(/\.xls[xm]$/i, '').replace(/([_\- ]+(Gantt|LATEST|\d{4}-\d{2}-\d{2}|\d{1,2}[-_ ][A-Za-z]{3}[-_ ]\d{2,4}))+$/i, '') + '_' + stamp + '.xlsx';
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
     } catch (err) { showError('Could not build the workbook: ' + (err && err.message ? err.message : err)); $('drop').hidden = false; console.error(err); }
