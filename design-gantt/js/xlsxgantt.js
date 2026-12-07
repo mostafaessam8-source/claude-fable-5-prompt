@@ -247,8 +247,8 @@
     var subSpec = { font: { sz: 9, color: C.white }, fill: C.black, h: 'left', indent: 1 };
     for (c = 1; c <= lastCol; c++) styleOnly(2, c, subSpec);
     var srcTxt = String(o.sourceName || lay.sheet), shn = lay.sheet.replace(/"/g, '""');
-    cell(2, 1, 'Saudi Arabia Railways  |  Programme Controls   ·   Gantt v7.8   ·   Fully automatic: every row, date and milestone is a formula reading the ' + lay.sheet + ' sheet   ·   Source file: ' + srcTxt + '   ·   Data date ' + M.fmtDate(cut), subSpec,
-      '"Saudi Arabia Railways  |  Programme Controls   ·   Gantt v7.8   ·   Fully automatic: every row, date and milestone is a formula reading the ' + shn + ' sheet   ·   Source file: ' + srcTxt.replace(/"/g, '""') + '   ·   Data date "&TEXT($C$7,"dd-mmm-yy")');
+    cell(2, 1, 'Saudi Arabia Railways  |  Programme Controls   ·   Gantt v7.9   ·   Fully automatic: every row, date and milestone is a formula reading the ' + lay.sheet + ' sheet   ·   Source file: ' + srcTxt + '   ·   Data date ' + M.fmtDate(cut), subSpec,
+      '"Saudi Arabia Railways  |  Programme Controls   ·   Gantt v7.9   ·   Fully automatic: every row, date and milestone is a formula reading the ' + shn + ' sheet   ·   Source file: ' + srcTxt.replace(/"/g, '""') + '   ·   Data date "&TEXT($C$7,"dd-mmm-yy")');
     merge(2, 1, 2, lastCol); rowH(2, 16); rowH(3, 6);
     rowH(4, 18); rowH(5, 18); rowH(6, 6);
 
@@ -503,6 +503,15 @@
     return n;
   }
 
+  /* remove a column from every conditional-format block (Excel merges ranges when formats are pasted, e.g. "AK88:AK106 AH109 AG18:AG474"); a block left with no range is dropped */
+  function stripCfCol(xml, col) {
+    return xml.replace(/<conditionalFormatting sqref="([^"]*)">[\s\S]*?<\/conditionalFormatting>/g, function (blk, sq) {
+      var keep = sq.split(/\s+/).filter(function (t) { var m = /^\$?([A-Z]+)\$?\d+(?::\$?([A-Z]+)\$?\d+)?$/.exec(t); return !(m && m[1] === col && (!m[2] || m[2] === col)); });
+      if (keep.length === sq.split(/\s+/).length) return blk;
+      return keep.length ? blk.replace('sqref="' + sq + '"', 'sqref="' + keep.join(' ') + '"') : '';
+    });
+  }
+
   /* ---------- colour code the Status (submittal) column of the Tracker sheet ---------- */
   async function colourTrackerStatus(zip, loc, model, sb) {
     var g = model.layout.g, sh = loc.sheets.filter(function (x) { return x.name === model.layout.sheet; })[0];
@@ -511,7 +520,7 @@
     function block(col, pal, fontOf) {
       if (!col) return;
       var sq = col + r0 + ':' + col + r1;
-      xml = xml.replace(new RegExp('<conditionalFormatting sqref="' + col + r0 + ':' + col + '\\d+">[\\s\\S]*?</conditionalFormatting>', 'g'), ''); // idempotent (also drops the same block written for another last row)
+      xml = stripCfCol(xml, col); // idempotent (also drops the same block written for another last row, or merged into other ranges)
       blocks += '<conditionalFormatting sqref="' + sq + '">' + Object.keys(pal).map(function (k) {
         return '<cfRule type="cellIs" dxfId="' + sb.dxf({ fill: pal[k][0], font: { b: true, color: pal[k][1] } }) + '" priority="' + (pri++) + '" operator="equal"><formula>"' + k + '"</formula></cfRule>';
       }).join('') + '</conditionalFormatting>';
@@ -522,7 +531,7 @@
       var win = '$' + ((model.meta.refs && model.meta.refs.win) || 'C6').replace(/(\d+)/, '$$$1'), stc = '$' + g.subst + r0, gate = 'TRIM(' + stc + '&"")<>""';
       [[g.ps, 'OR(' + DONE_SUB.map(function (k) { return stc + '="' + k + '"'; }).join(',') + ')'], [g.pa, stc + '="Approved"']].forEach(function (pr) {
         var sq = pr[0] + r0 + ':' + pr[0] + r1;
-        xml = xml.replace(new RegExp('<conditionalFormatting sqref="' + pr[0] + r0 + ':' + pr[0] + '\\d+">[\\s\\S]*?</conditionalFormatting>', 'g'), '');
+        xml = stripCfCol(xml, pr[0]);
         blocks += '<conditionalFormatting sqref="' + sq + '">' + dateRules(stc, pr[0] + r0, win, pr[1], gate).map(function (r) {
           return '<cfRule type="expression" dxfId="' + sb.dxf({ fill: DATE_COL[r[0]][0], font: { b: true, color: DATE_COL[r[0]][1] } }) + '" priority="' + (pri++) + '"><formula>' + esc(r[1]) + '</formula></cfRule>';
         }).join('') + '</conditionalFormatting>';
