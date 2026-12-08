@@ -5,7 +5,7 @@
   'use strict';
   const P6 = g.P6, App = g.App;
   const B = (en, ar) => (P6.dir() === 'rtl' ? ar : en);
-  const SKIP = ['lang', 'theme', 'user', 'portfolio', 'portfolios', 'wins0'];
+  const SKIP = ['user', 'portfolio', 'portfolios'];   // language and theme travel with the file
   const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
   const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   async function gunzip(u8) { const ds = new DecompressionStream('gzip'); const w = ds.writable.getWriter(); w.write(u8); w.close(); return new Response(ds.readable).text(); }
