@@ -1289,7 +1289,7 @@
           { l: t('open_file'), i: 'import', fn: () => App.openFile() }, { l: t('import_update'), i: 'import', fn: () => App.openFile('update') }, { l: t('import_baseline'), i: 'baseline', fn: () => App.openFile('baseline') },
           { l: t('import_csv'), i: 'import', fn: () => App.openFile('csv') }, { l: t('paste_import'), i: 'paste', fn: () => App.dialogs.paste() }]],
         ['export', null, '', false, [
-          { l: t('export_xer'), i: 'export', k: 'Ctrl+S', fn: () => App.exportXER() }, { l: t('export_csv'), i: 'export', fn: () => App.exportCSV() }, { l: t('export_json'), i: 'save', fn: () => App.exportJSON() }]],
+          { l: t('export_xer'), i: 'export', k: 'Ctrl+S', fn: () => App.exportXER() }, { l: t('export_csv'), i: 'export', fn: () => App.exportCSV() }, { l: t('export_json'), i: 'save', fn: () => App.exportJSON() }, { l: P6.dir() === 'rtl' ? 'حفظ كملف HTML للمشاركة (مشروع + تمبلت)…' : 'Save as shareable HTML (project + layout)…', i: 'save', fn: () => App.exportShareHtml() }]],
         ['send_project', () => App.sendProject()], '-',
         ['select_portfolio', null, '', false, portfolioSub()], '-',
         ['commit', () => App.commit(), 'F10'], ['refresh_data', () => App.refreshData(), 'F5'], '-',
@@ -1434,6 +1434,7 @@
   API.boot = async function () {
     if (App.joinFromHash) App.joinFromHash();
     loadCfg();
+    if (App.applySharedCfg) App.applySharedCfg();
     applyLang();
     $('#tablePane').style.width = S.cfg.tableW + 'px';
     gantt = new P6.Gantt($('#gHead'), $('#gScroll'));
@@ -1485,8 +1486,9 @@
     // load project
     let p = null;
     try { const last = localStorage.getItem(API.lastKey()); if (last) p = await loadProject(last); } catch (e) { p = null; }
+    const shp = App.consumeShared && App.consumeShared(); if (shp) p = shp;
     if (!p) { p = P6.sampleProject(); p.name = t('sample_name'); }
-    P6.ensureBaselines(p); S.p = p; refresh({ details: true });
+    P6.ensureBaselines(p); S.p = p; if (shp) { S.dirty = true; scheduleSave(); } refresh({ details: true });
     setTimeout(() => { zoomFit(); renderRows(); App.applyHint(); }, 40);
     // PWA-ish: keep an app-ready marker for tests
     document.body.dataset.ready = '1';
