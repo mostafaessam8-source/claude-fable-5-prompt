@@ -103,7 +103,7 @@
   var GLOBAL_LABELS = [
     [/^programme/, 'programme'], [/^project code/, 'code'], [/^project\s*\/\s*element|^element|^project name/, 'name'],
     // the dates may be called "Submission Date" / "Approval Date" or "Last Submission Date" / "Last Review Date"
-    [/^(last\s+)?submission date/, 'ps'], [/^(approval date|last review date)/, 'pa'], [/^priority/, 'pri'], [/^status$/, 'subst'], [/^code$/, 'fcode'],
+    [/^(last\s+)?submission date/, 'ps'], [/^(approval date|last review date)/, 'pa'], [/^target date/, 'tgt'], [/^priority/, 'pri'], [/^status$/, 'subst'], [/^code$/, 'fcode'],
     // "Submittal No" = how many times it has been submitted (first = 1); older workbooks call it "Rev No"
     [/^(rev(ision)?|submittal)(\s*(no\.?|number))?$/, 'rev'], [/main challenges|^notes|^remarks/, 'notes'], [/^lvl/, 'lvl']
   ];
@@ -202,14 +202,19 @@
     var lastRow = 0;
     Object.keys(cells).forEach(function (k) { var rn = +k.replace(/\D/g, ''); if (rn > lastRow) lastRow = rn; });
     var projects = [], cur = null, chain = false;
+    // The Lvl column (P / E) can go out of step with the rows (e.g. rows sorted in Excel without that column). When a row that has a Project Code is marked "E",
+    // Lvl is not trusted and a project is simply a row with a Project Code.
+    var lvlStale = false, lvlMismatch = 0;
+    if (G.lvl && G.code) for (var q = layout.hdrRow + 1; q <= lastRow && !lvlStale; q++) { var qc = txt(G.code, q); if (qc && qc !== '-' && txt(G.lvl, q).toUpperCase() === 'E') lvlStale = true; }
     for (var r = layout.hdrRow + 1; r <= lastRow; r++) {
       var lvl = txt(G.lvl, r).toUpperCase(), prog = txt(G.programme, r), name = txt(G.name, r), pcode = txt(G.code, r);
-      var line = { row: r, name: name, rev: txt(G.rev, r), pri: priNum(txt(G.pri, r)), subst: canonStatus(txt(G.subst, r)), notes: txt(G.notes, r), ps: dt(G.ps, r), pa: dt(G.pa, r), code: finalCode(r), strPs: typeof cells[numToCol(G.ps) + r] === 'string' };
+      var line = { row: r, name: name, rev: txt(G.rev, r), pri: priNum(txt(G.pri, r)), subst: canonStatus(txt(G.subst, r)), notes: txt(G.notes, r), ps: dt(G.ps, r), pa: dt(G.pa, r), tgt: G.tgt ? dt(G.tgt, r) : null, code: finalCode(r), strPs: typeof cells[numToCol(G.ps) + r] === 'string' };
+      if (lvlStale) { var want = pcode && pcode !== '-' ? 'P' : 'E'; if (lvl && lvl !== want) lvlMismatch++; lvl = want; if (want === 'E' && !name) { cur = cur; } }
       if (lvl === 'P' || (lvl !== 'E' && !!prog)) {
         if (!name && !pcode) { cur = null; chain = false; continue; } // a bare "NSR" row is only a separator
         // a "project" row with no project code straight under another project is really one of its lines (e.g. the 0583 packages)
         if (chain && cur && !pcode && prog === cur.programme) { cur.elements.push(line); continue; }
-        cur = { row: r, programme: prog, code: pcode, name: name, notes: line.notes, ps: line.ps, pa: line.pa, sar: line.code, subst: line.subst, rev: line.rev, pri: line.pri, elements: [] };
+        cur = { row: r, programme: prog, code: pcode, name: name, notes: line.notes, ps: line.ps, pa: line.pa, tgt: line.tgt, sar: line.code, subst: line.subst, rev: line.rev, pri: line.pri, elements: [] };
         projects.push(cur); chain = !!pcode;
         continue;
       }
@@ -218,6 +223,7 @@
     }
     var lastContent = layout.hdrRow;
     for (var rc = layout.hdrRow + 1; rc <= lastRow; rc++) if (txt(G.name, rc) || txt(G.programme, rc) || txt(G.code, rc)) lastContent = rc;
+    meta.lvlStale = lvlStale ? lvlMismatch : 0;
     var model = { meta: meta, projects: projects, layout: { hdrRow: layout.hdrRow, lastContent: lastContent, lastRow: lastRow, sheet: chosen.name, g: (function () { var o = {}; Object.keys(G).forEach(function (k) { if (!Array.isArray(G[k])) o[k] = numToCol(G[k]); }); o.sars = (G.sars || []).map(function (x) { return numToCol(x); }); return o; })() } };
     var cut = opts.dataDate != null ? opts.dataDate : meta.dataDate;
     if (!isNum(cut)) cut = dateToSerial(new Date());
@@ -309,9 +315,9 @@
         var a = els.map(function (e) { return e.ps; }).filter(isNum), b = els.map(function (e) { return e.pa; }).filter(isNum);
         ps = a.length ? Math.min.apply(null, a) : null; pa = b.length ? Math.max.apply(null, b) : null;
       }
-      items.push({ kind: 'project', lvl: 0, id: String(pi), label: (p.code && p.code !== '-' ? p.code + ' — ' : '') + p.name, project: p, ps: ps, pa: pa, code: p.sar || '', status: '', ms: [], segs: segsOf(ps, lastOf(els, pa), cut), notes: p.notes, trow: p.row, kids: els.length, rev: p.rev || '', pri: p.pri });
+      items.push({ kind: 'project', lvl: 0, id: String(pi), label: (p.code && p.code !== '-' ? p.code + ' — ' : '') + p.name, project: p, ps: ps, pa: pa, code: p.sar || '', status: '', ms: [], segs: segsOf(ps, lastOf(els, pa), cut), notes: p.notes, trow: p.row, tgt: p.tgt, kids: els.length, rev: p.rev || '', pri: p.pri });
       els.forEach(function (e, ei) {
-        items.push({ kind: 'element', lvl: 1, id: pi + '.' + (ei + 1), label: e.name, project: p, element: e, ps: e.ps, pa: e.pa, code: e.code || '', status: e.status, ms: milestones(e.ps, e.pa, e.code, cut), segs: [], notes: e.notes, trow: e.row, rev: e.rev || '', pri: e.pri });
+        items.push({ kind: 'element', lvl: 1, id: pi + '.' + (ei + 1), label: e.name, project: p, element: e, ps: e.ps, pa: e.pa, code: e.code || '', status: e.status, ms: milestones(e.ps, e.pa, e.code, cut), segs: [], notes: e.notes, trow: e.row, tgt: e.tgt, rev: e.rev || '', pri: e.pri });
       });
     });
     return items;

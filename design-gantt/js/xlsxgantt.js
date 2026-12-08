@@ -247,8 +247,8 @@
     var subSpec = { font: { sz: 9, color: C.white }, fill: C.black, h: 'left', indent: 1 };
     for (c = 1; c <= lastCol; c++) styleOnly(2, c, subSpec);
     var srcTxt = String(o.sourceName || lay.sheet), shn = lay.sheet.replace(/"/g, '""');
-    cell(2, 1, 'Saudi Arabia Railways  |  Programme Controls   ·   Gantt v7.8   ·   Fully automatic: every row, date and milestone is a formula reading the ' + lay.sheet + ' sheet   ·   Source file: ' + srcTxt + '   ·   Data date ' + M.fmtDate(cut), subSpec,
-      '"Saudi Arabia Railways  |  Programme Controls   ·   Gantt v7.8   ·   Fully automatic: every row, date and milestone is a formula reading the ' + shn + ' sheet   ·   Source file: ' + srcTxt.replace(/"/g, '""') + '   ·   Data date "&TEXT($C$7,"dd-mmm-yy")');
+    cell(2, 1, 'Saudi Arabia Railways  |  Programme Controls   ·   Gantt v8.2   ·   Fully automatic: every row, date and milestone is a formula reading the ' + lay.sheet + ' sheet   ·   Source file: ' + srcTxt + '   ·   Data date ' + M.fmtDate(cut), subSpec,
+      '"Saudi Arabia Railways  |  Programme Controls   ·   Gantt v7.9   ·   Fully automatic: every row, date and milestone is a formula reading the ' + shn + ' sheet   ·   Source file: ' + srcTxt.replace(/"/g, '""') + '   ·   Data date "&TEXT($C$7,"dd-mmm-yy")');
     merge(2, 1, 2, lastCol); rowH(2, 16); rowH(3, 6);
     rowH(4, 18); rowH(5, 18); rowH(6, 6);
 
@@ -503,6 +503,15 @@
     return n;
   }
 
+  /* remove a column from every conditional-format block (Excel merges ranges when formats are pasted, e.g. "AK88:AK106 AH109 AG18:AG474"); a block left with no range is dropped */
+  function stripCfCol(xml, col) {
+    return xml.replace(/<conditionalFormatting sqref="([^"]*)">[\s\S]*?<\/conditionalFormatting>/g, function (blk, sq) {
+      var keep = sq.split(/\s+/).filter(function (t) { var m = /^\$?([A-Z]+)\$?\d+(?::\$?([A-Z]+)\$?\d+)?$/.exec(t); return !(m && m[1] === col && (!m[2] || m[2] === col)); });
+      if (keep.length === sq.split(/\s+/).length) return blk;
+      return keep.length ? blk.replace('sqref="' + sq + '"', 'sqref="' + keep.join(' ') + '"') : '';
+    });
+  }
+
   /* ---------- colour code the Status (submittal) column of the Tracker sheet ---------- */
   async function colourTrackerStatus(zip, loc, model, sb) {
     var g = model.layout.g, sh = loc.sheets.filter(function (x) { return x.name === model.layout.sheet; })[0];
@@ -511,7 +520,7 @@
     function block(col, pal, fontOf) {
       if (!col) return;
       var sq = col + r0 + ':' + col + r1;
-      xml = xml.replace(new RegExp('<conditionalFormatting sqref="' + col + r0 + ':' + col + '\\d+">[\\s\\S]*?</conditionalFormatting>', 'g'), ''); // idempotent (also drops the same block written for another last row)
+      xml = stripCfCol(xml, col); // idempotent (also drops the same block written for another last row, or merged into other ranges)
       blocks += '<conditionalFormatting sqref="' + sq + '">' + Object.keys(pal).map(function (k) {
         return '<cfRule type="cellIs" dxfId="' + sb.dxf({ fill: pal[k][0], font: { b: true, color: pal[k][1] } }) + '" priority="' + (pri++) + '" operator="equal"><formula>"' + k + '"</formula></cfRule>';
       }).join('') + '</conditionalFormatting>';
@@ -522,7 +531,7 @@
       var win = '$' + ((model.meta.refs && model.meta.refs.win) || 'C6').replace(/(\d+)/, '$$$1'), stc = '$' + g.subst + r0, gate = 'TRIM(' + stc + '&"")<>""';
       [[g.ps, 'OR(' + DONE_SUB.map(function (k) { return stc + '="' + k + '"'; }).join(',') + ')'], [g.pa, stc + '="Approved"']].forEach(function (pr) {
         var sq = pr[0] + r0 + ':' + pr[0] + r1;
-        xml = xml.replace(new RegExp('<conditionalFormatting sqref="' + pr[0] + r0 + ':' + pr[0] + '\\d+">[\\s\\S]*?</conditionalFormatting>', 'g'), '');
+        xml = stripCfCol(xml, pr[0]);
         blocks += '<conditionalFormatting sqref="' + sq + '">' + dateRules(stc, pr[0] + r0, win, pr[1], gate).map(function (r) {
           return '<cfRule type="expression" dxfId="' + sb.dxf({ fill: DATE_COL[r[0]][0], font: { b: true, color: DATE_COL[r[0]][1] } }) + '" priority="' + (pri++) + '"><formula>' + esc(r[1]) + '</formula></cfRule>';
         }).join('') + '</conditionalFormatting>';
@@ -638,12 +647,85 @@
     try { return fn(); } finally { saved.forEach(function (x) { x[0].row = x[1]; }); }
   }
 
+  /* ---------- put the project / element grouping of the Tracker back in order ----------
+   * Editors who sort or paste in Excel leave the group markers behind: the Programme tag in column A (which drives the Lvl column), the row outline level and the
+   * project-row / element-row formatting. The groups are known from the Project Code, so each project row gets its tag, outline level 0 and project formatting and each
+   * of its element rows gets no tag, outline level 1 and element formatting. Values are never changed. Returns the number of rows that were corrected. */
+  async function repairGroups(zip, loc, model) {
+    var lay = model.layout, g = lay.g, sh = loc.sheets.filter(function (x) { return x.name === lay.sheet; })[0];
+    if (!sh || !model.projects.length || !g.programme) return 0;
+    var xml = await M.readText(zip, sh.path), A = g.programme, n = 0;
+    var kindOf = {}, prog = '';
+    model.projects.slice().sort(function (a, b) { return a.row - b.row; }).forEach(function (p) {
+      if (p.programme) prog = p.programme;
+      kindOf[p.row] = { k: 'P', prog: prog || p.programme || '' };
+      p.elements.forEach(function (e) { kindOf[e.row] = { k: 'E' }; });
+    });
+    var rowRe = /<row\b([^>]*?)(\/>|>([\s\S]*?)<\/row>)/g, m, rows = {};
+    while ((m = rowRe.exec(xml))) { var rn = +(/\br="(\d+)"/.exec(m[1])[1]); if (kindOf[rn]) rows[rn] = m; }
+    var pr = model.projects.slice().sort(function (a, b) { return a.row - b.row; })[0];
+    var tp = pr && rows[pr.row], te = pr && pr.elements.length && rows[pr.elements[0].row];
+    if (!tp || !te) return 0;
+    function styles(rm) { var o = {}; (rm[3] || '').replace(/<c\b[^>]*?\br="([A-Z]+)\d+"[^>]*?(?:\/>|>)/g, function (c0, col) { var q = /\bs="(\d+)"/.exec(c0); o[col] = q ? q[1] : ''; return c0; }); return o; }
+    var sP = styles(tp), sE = styles(te);
+    function attrs(rm, drop) { var a = rm[1].replace(/\s*\/$/, ''); drop.forEach(function (k) { a = a.replace(new RegExp('\\s+' + k + '="[^"]*"'), ''); }); return a; }
+    var out = xml.replace(rowRe, function (all, at, tail, body) {
+      var rn = +(/\br="(\d+)"/.exec(at)[1]), kd = kindOf[rn];
+      if (!kd) return all;
+      var isP = kd.k === 'P', before = all, a = at.replace(/\s*\/$/, '');
+      if (isP) { // project row: the template's row format, no outline level
+        a = a.replace(/\s+(s|customFormat|outlineLevel)="[^"]*"/g, '');
+        var ts = /\bs="(\d+)"/.exec(tp[1]);
+        if (ts) a += ' s="' + ts[1] + '" customFormat="1"';
+        if (!/\bht="/.test(a)) a += ' ht="48" customHeight="1"';
+      } else { a = a.replace(/\s+(s|customFormat|outlineLevel)="[^"]*"/g, '') + ' outlineLevel="1"'; }
+      var b = body || '';
+      // programme tag in column A
+      var aRe = new RegExp('<c\\b([^>]*?)\\br="' + A + rn + '"([^>]*?)(?:\\/>|>[\\s\\S]*?<\\/c>)'), am = aRe.exec(b);
+      if (isP) {
+        var has = am && /<v>|<is>/.test(am[0]);
+        if (!has && kd.prog) {
+          var st = am ? (/\bs="(\d+)"/.exec(am[0]) || [])[1] : sP[A], cell = '<c r="' + A + rn + '"' + (st ? ' s="' + st + '"' : '') + ' t="inlineStr"><is><t>' + esc(kd.prog) + '</t></is></c>';
+          b = am ? b.replace(aRe, cell) : cell + b;
+        }
+      } else if (am && /<v>|<is>/.test(am[0])) {
+        var st2 = (/\bs="(\d+)"/.exec(am[0]) || [])[1];
+        b = b.replace(aRe, '<c r="' + A + rn + '"' + (st2 ? ' s="' + st2 + '"' : '') + '/>');
+      }
+      // Lvl column: =IF($A="","E","P") with the right cached value (written explicitly so a stale shared formula or an empty cell cannot keep the old group)
+      if (g.lvl) {
+        var lRe = new RegExp('<c\\b([^>]*?)\\br="' + g.lvl + rn + '"([^>]*?)(?:\\/>|>[\\s\\S]*?<\\/c>)'), lm = lRe.exec(b), lst = lm ? (/\bs="(\d+)"/.exec(lm[0]) || [])[1] : '';
+        var tag = isP ? 'P' : 'E';
+        var lcell = '<c r="' + g.lvl + rn + '"' + (lst ? ' s="' + lst + '"' : '') + ' t="str"><f>IF($' + A + rn + '="","E","P")</f><v>' + tag + '</v></c>';
+        if (lm) b = b.replace(lRe, lcell);
+        else {
+          var at = -1, lc = M.colToNum(g.lvl), cr = /<c\b[^>]*?\br="([A-Z]+)\d+"/g, cm;
+          while ((cm = cr.exec(b))) if (M.colToNum(cm[1]) > lc) { at = cm.index; break; }
+          b = at < 0 ? b + lcell : b.slice(0, at) + lcell + b.slice(at);
+        }
+      }
+      // cell formats that belong to the other kind of row
+      var mine = isP ? sP : sE, other = isP ? sE : sP;
+      b = b.replace(/<c\b([^>]*?)\br="([A-Z]+)\d+"([^>]*?)(\/?)>/g, function (c0, a1, col, a2, sl) {
+        var q = /\bs="(\d+)"/.exec(a1 + a2);
+        if (q && other[col] != null && mine[col] != null && other[col] !== mine[col] && q[1] === other[col]) return c0.replace('s="' + q[1] + '"', 's="' + mine[col] + '"');
+        return c0;
+      });
+      var res = '<row' + a + '>' + b + '</row>';
+      if (res.replace(/\s+x14ac:dyDescent="[^"]*"/, '') !== before.replace(/\s+x14ac:dyDescent="[^"]*"/, '')) n++;
+      return res;
+    });
+    if (n) zip.file(sh.path, out);
+    return n;
+  }
+
   /* ---------- put the sheet into the workbook package ---------- */
   async function build(zip, model, opts) {
     opts = opts || {};
     var scale = opts.scale || 'week';
     var loc = await M.locateSheets(zip);
     var patched = await patchTracker(zip, loc, model);
+    var regrouped = opts.sortTracker === false ? 0 : await repairGroups(zip, loc, model);
     var sorted = opts.sortTracker === false ? null : await sortTracker(zip, loc, model);
     var stylesXml = await M.readText(zip, 'xl/styles.xml');
     var sb = new StyleBook(stylesXml);
@@ -690,5 +772,5 @@
     return { bytes: out, rows: res.lastRow, cols: res.lastCol, items: res.lastData, patched: patched };
   }
 
-  return { build: build, sortTracker: sortTracker, colourTrackerOnly: colourTrackerOnly, setCell: setNumberCell, SUBMITTAL_COL: SUBMITTAL_COL, layout: layout, palette: C, HEALTH: HEALTH, CODE: CODE };
+  return { build: build, sortTracker: sortTracker, repairGroups: repairGroups, colourTrackerOnly: colourTrackerOnly, setCell: setNumberCell, SUBMITTAL_COL: SUBMITTAL_COL, layout: layout, palette: C, HEALTH: HEALTH, CODE: CODE };
 });
