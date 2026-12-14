@@ -232,6 +232,29 @@
     return model;
   }
 
+  /* ---------- dates / status typed on the site ----------
+   * manual[key] = { ps, pa, st, base: { ps, pa, st } } with key = "<tracker row>|<element name>". `base` is what the workbook held when the edit was made:
+   * when the workbook has changed since (someone updated the online tracker), the online value wins and the edit is dropped. Returns the Tracker cells to write. */
+  function applyManual(model, manual) {
+    var out = { applied: [], stale: [], edits: [] }, g = model.layout.g;
+    model.projects.forEach(function (p) {
+      p.elements.forEach(function (e) {
+        var key = manualKey(e), m = manual && manual[key];
+        if (!m) return;
+        var b = m.base || {};
+        if (b.ps !== (isNum(e.ps) ? e.ps : null) || b.pa !== (isNum(e.pa) ? e.pa : null) || (b.st || '') !== (e.subst || '')) { out.stale.push(key); return; }
+        if (isNum(e.tgt) && e.tgt === e.pa) e.tgt = isNum(m.pa) ? m.pa : null; // the Target Date column follows the Review Date
+        e.ps = isNum(m.ps) ? m.ps : null; e.pa = isNum(m.pa) ? m.pa : null; e.subst = canonStatus(m.st || ''); e.strPs = false; e.manual = true;
+        out.applied.push({ key: key, row: e.row, name: e.name });
+        out.edits.push({ row: e.row, col: g.ps, value: e.ps }, { row: e.row, col: g.pa, value: e.pa });
+        if (g.subst) out.edits.push({ row: e.row, col: g.subst, value: e.subst || null });
+      });
+    });
+    model.manual = out;
+    return out;
+  }
+  function manualKey(e) { return e.row + '|' + norm2(e.name); }
+
   function recalc(model, cut) {
     model.meta.cut = cut;
     model.projects.forEach(function (p) {
@@ -369,7 +392,7 @@
 
   return {
     EPOCH: EPOCH, isNum: isNum, isFinite_: function (v) { return typeof v === 'number' && isFinite(v); }, numToCol: numToCol, colToNum: colToNum, fmtDate: fmtDate, serialToDate: serialToDate, dateToSerial: dateToSerial, norm: norm,
-    readWorkbook: readWorkbook, recalc: recalc, applyRevised: applyRevised, buildItems: buildItems, chartRange: chartRange, statusOf: statusOf, SUBMITTAL: SUBMITTAL, milestones: milestones,
+    readWorkbook: readWorkbook, recalc: recalc, applyRevised: applyRevised, applyManual: applyManual, manualKey: manualKey, buildItems: buildItems, chartRange: chartRange, statusOf: statusOf, SUBMITTAL: SUBMITTAL, milestones: milestones,
     parseSheet: parseSheet, parseSharedStrings: parseSharedStrings, locateSheets: locateSheets, readText: readText, unesc: unesc
   };
 });
