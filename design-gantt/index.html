@@ -12,7 +12,7 @@
       <span class="logo" aria-hidden="true"></span>
       <div>
         <h1>Design Submission <b>Gantt</b></h1>
-        <p>Saudi Arabia Railways · Programme Controls · <span class="ver" id="ver">Version 8.4 · build __BUILD__</span></p>
+        <p>Saudi Arabia Railways · Programme Controls · <span class="ver" id="ver">Version 8.5 · build __BUILD__</span></p>
       </div>
     </div>
     <div class="top-actions" id="topActions" hidden>
@@ -42,6 +42,7 @@
       <div class="bar">
         <div class="file-info"><span class="dot"></span><span id="fileName"></span> <button class="link" id="btnChange" type="button">change file</button>
           <button class="chip upd" id="btnRefresh" type="button" title="Load the newest tracker (the online workbook is copied to the site automatically every 15 minutes)">↻ Update from online <span class="ar">حدّث من الأونلاين</span></button>
+          <span id="editNote" class="editnote" hidden></span>
           <a class="link" id="lnkSync" href="https://github.com/mostafaessam8-source/claude-fable-5-prompt/actions/workflows/sync-tracker.yml" target="_blank" rel="noopener" title="Copy the online workbook now instead of waiting for the 15-minute cycle: Run workflow, wait ~30 s, then press Update">sync now ↗</a></div>
         <div class="controls">
           <label class="ctl">Data date <small>تاريخ القطع</small>
@@ -115,6 +116,15 @@
   </main>
 
   <div class="tip" id="tip" hidden></div>
+  <div class="editor" id="editor" hidden role="dialog" aria-label="Edit dates">
+    <b id="edTitle"></b>
+    <label>Submission date <small>تاريخ التقديم</small><input type="date" id="edPs"></label>
+    <label>Review date <small>تاريخ المراجعة</small><input type="date" id="edPa"></label>
+    <label>Status <small>الحالة</small><select id="edSt"></select></label>
+    <p class="hint" id="edNote"></p>
+    <div class="ed-btns"><button type="button" class="btn primary" id="edSave">Save</button><button type="button" class="link" id="edReset" hidden>Back to workbook value</button><button type="button" class="link" id="edCancel">Cancel</button></div>
+    <p class="hint">Saved in this browser and written into the downloaded workbook. The online workbook is not changed.</p>
+  </div>
   <script src="vendor/jszip.min.js"></script>
   <script src="js/revised.js"></script>
   <script src="js/model.js"></script>

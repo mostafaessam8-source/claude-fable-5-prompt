@@ -7,7 +7,7 @@
   var CODE = { A: '#2e7d32', B: '#6aa84f', C: '#e69a00', D: '#c62828' };
   var PPD = { day: 18, week: 4.6, month: 1.3 }; // pixels per day of the on-screen chart
 
-  var S = { col: '', alertDays: 14, sortPri: true, buf: null, name: '', model: null, scale: 'week', status: {}, project: '', q: '', collapsed: {}, sev: { late: true, error: true, warn: true, info: false } };
+  var S = { manual: loadManual(), col: '', alertDays: 14, sortPri: true, buf: null, name: '', model: null, scale: 'week', status: {}, project: '', q: '', collapsed: {}, sev: { late: true, error: true, warn: true, info: false } };
 
   function h(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function iso(n) { return M.serialToDate(n).toISOString().slice(0, 10); }
@@ -15,6 +15,45 @@
   function pct(v) { return v == null ? '–' : Math.round(v * 100) + '%'; }
 
   /* ---------- loading ---------- */
+  /* dates / status typed on the site: kept in this browser, written into the downloaded workbook (the online workbook is not changed) */
+  function loadManual() { try { return JSON.parse(localStorage.getItem('dg.manual') || '{}') || {}; } catch (e) { return {}; } }
+  function saveManual() { try { localStorage.setItem('dg.manual', JSON.stringify(S.manual)); } catch (e) { /* private mode: edits last for this visit only */ } }
+  function isoOf(d) { return M.isNum(d) ? iso(d) : ''; }
+  function serialOf(v) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ''); return m ? M.dateToSerial(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))) : null; }
+  async function rebuild() { S.model = await buildModel(S.model.meta.cut); render(); }
+  function openEditor(ix, anchor) {
+    var it = $('gantt')._items[ix]; if (!it || it.kind !== 'element') return;
+    var e = it.element, ed = $('editor'), key = M.manualKey(e), has = !!S.manual[key];
+    ed.dataset.key = key; ed.dataset.ix = ix;
+    $('edTitle').textContent = it.label;
+    $('edPs').value = isoOf(e.ps); $('edPa').value = isoOf(e.pa);
+    $('edSt').innerHTML = '<option value="">(no status)</option>' + M.SUBMITTAL.map(function (s) { return '<option' + (s === e.subst ? ' selected' : '') + '>' + s + '</option>'; }).join('');
+    $('edReset').hidden = !has;
+    $('edNote').textContent = has ? 'Edited on this site — the online workbook still has the old value.' : '';
+    $('edPa').dataset.touched = '';
+    ed.hidden = false;
+    var r = anchor.getBoundingClientRect(), w = ed.offsetWidth, hh = ed.offsetHeight;
+    ed.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+    ed.style.top = Math.max(8, Math.min(r.bottom + 6, window.innerHeight - hh - 8)) + 'px';
+    $('edPs').focus();
+  }
+  async function saveEditor() {
+    var ed = $('editor'), key = ed.dataset.key, it = $('gantt')._items[+ed.dataset.ix], e = it && it.element;
+    if (!e) return;
+    var prev = S.manual[key], base = prev ? prev.base : { ps: M.isNum(e.ps) ? e.ps : null, pa: M.isNum(e.pa) ? e.pa : null, st: e.subst || '' };
+    var ps = serialOf($('edPs').value), pa = serialOf($('edPa').value);
+    if (M.isNum(ps) && M.isNum(pa) && pa < ps) { $('edNote').textContent = 'The review date is before the submission date.'; return; }
+    S.manual[key] = { ps: ps, pa: pa, st: $('edSt').value, base: base, at: new Date().toISOString() };
+    saveManual(); ed.hidden = true; await rebuild();
+  }
+  async function resetEditor() { delete S.manual[$('editor').dataset.key]; saveManual(); $('editor').hidden = true; await rebuild(); }
+  function editedNote() {
+    var n = S.model && S.model.manual ? S.model.manual.applied.length : 0, st = S.model && S.model.manual ? S.model.manual.stale.length : 0;
+    var el = $('editNote'); el.hidden = !(n || st);
+    el.innerHTML = (n ? '✎ ' + n + ' line' + (n === 1 ? '' : 's') + ' edited on this site <small>(included in the downloaded workbook)</small> ' : '') + (st ? '<small>· ' + st + ' dropped because the online workbook changed</small> ' : '') + (n ? '<button class="link" id="edClear" type="button">clear my edits</button>' : '');
+    var c = $('edClear'); if (c) c.onclick = async function () { S.manual = {}; saveManual(); await rebuild(); };
+  }
+
   function showError(msg) { var e = $('error'); e.textContent = msg; e.hidden = !msg; }
 
   async function loadFile(file, o) {
@@ -41,6 +80,7 @@
     var model = await M.readWorkbook(zip);
     if (!model.projects.length) throw new Error('The tracker sheet was found but no project rows were read. Check that the project rows have the Programme cell filled.');
     if (S.useRevised && window.REVISED) M.applyRevised(model, window.REVISED);
+    M.applyManual(model, S.manual);
     var now = new Date();
     M.recalc(model, cut != null ? cut : M.dateToSerial(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()))));
     return model;
@@ -74,7 +114,7 @@
 
   /* ---------- rendering ---------- */
   function render() {
-    renderKpis(); renderLegend(); renderGantt(); renderChecks(); renderRules(); renderRevised();
+    renderKpis(); renderLegend(); renderGantt(); renderChecks(); renderRules(); renderRevised(); editedNote();
   }
 
   function renderKpis() {
@@ -140,15 +180,15 @@
         bars += '<div class="ms ' + g.t + (g.actual ? '' : ' hollow') + '" data-i="' + ix + '" style="left:' + (x - 8) + 'px;top:' + top + 'px"></div>';
       });
       function dcell(d, isApp) {
-        if (!M.isNum(d)) return '<div class="g-cell"></div>';
+        if (!M.isNum(d)) return '<div class="g-cell' + (it.kind === 'element' ? ' edt' : '') + '"' + (it.kind === 'element' ? ' data-edit="' + ix + '" title="Click to add a date / edit the status"' : '') + '></div>';
         var tone = '';
         if (it.kind === 'element' && it.status) {
           var done = isApp ? it.status === 'Approved' : (it.status === 'Submitted' || it.status === 'Under Review' || it.status === 'Approved'), cut = S.model.meta.cut, w = S.alertDays;
           tone = done ? 'done' : d < cut ? 'over' : d <= cut + Math.round(w / 2) ? 'soon' : d <= cut + w ? 'near' : 'later';
         }
-        return '<div class="g-cell' + (tone ? ' dt ' + tone : '') + '">' + M.fmtDate(d).slice(0, 6) + '</div>';
+        return '<div class="g-cell' + (tone ? ' dt ' + tone : '') + (it.kind === 'element' ? ' edt' : '') + '"' + (it.kind === 'element' ? ' data-edit="' + ix + '" title="Click to edit the dates / status"' : '') + '>' + M.fmtDate(d).slice(0, 6) + '</div>';
       }
-      var pill = it.status ? '<span class="pill" style="background:' + HC[it.status] + (it.status === 'Not Submitted' ? ';color:#8a1c1c' : it.status === 'Partialy Submitted' ? ';color:#3d2a00' : '') + '">' + it.status + '</span>' : '<span></span>';
+      var pill = it.status ? '<span class="pill"' + (it.kind === 'element' ? ' data-edit="' + ix + '" title="Click to edit"' : '') + ' style="background:' + HC[it.status] + (it.status === 'Not Submitted' ? ';color:#8a1c1c' : it.status === 'Partialy Submitted' ? ';color:#3d2a00' : '') + '">' + it.status + '</span>' : '<span></span>';
       var tog = hasKids[it.id] ? '<button class="toggle" type="button" data-id="' + it.id + '" aria-label="Collapse or expand">' + (S.collapsed[it.id] ? '▸' : '▾') + '</button>' : '';
       out.push('<div class="g-row ' + cls + '" style="height:30px" data-i="' + ix + '"><div class="g-left" style="padding-left:' + it.lvl * 14 + 'px">' +
         '<div class="g-name"><div class="t">' + tog + '<span title="' + h(it.label) + '">' + h(it.label) + '</span></div></div>' + pill +
@@ -218,6 +258,8 @@
     });
     box.addEventListener('mouseleave', function () { tip.hidden = true; });
     box.addEventListener('click', function (ev) {
+      var ed = ev.target.closest('[data-edit]');
+      if (ed) { openEditor(+ed.dataset.edit, ed); return; }
       var t = ev.target.closest('.toggle'); if (!t) return;
       S.collapsed[t.dataset.id] = !S.collapsed[t.dataset.id]; renderGantt();
     });
@@ -252,6 +294,14 @@
     document.addEventListener('drop', function (e) { var f = e.dataTransfer && e.dataTransfer.files[0]; if (f) loadFile(f); });
     $('btnChange').addEventListener('click', function () { $('drop').hidden = false; $('app').hidden = true; $('topActions').hidden = true; });
     $('btnDownload').addEventListener('click', download);
+    $('edSave').addEventListener('click', saveEditor); $('edReset').addEventListener('click', resetEditor);
+    $('edCancel').addEventListener('click', function () { $('editor').hidden = true; });
+    $('edPs').addEventListener('change', function () { // a new submission date suggests the review date 7 days later (editable)
+      var s = serialOf(this.value); if (M.isNum(s) && !$('edPa').dataset.touched) $('edPa').value = iso(s + 7);
+    });
+    $('edPa').addEventListener('input', function () { this.dataset.touched = '1'; });
+    document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') $('editor').hidden = true; if (ev.key === 'Enter' && !$('editor').hidden && ev.target.closest('#editor') && ev.target.tagName !== 'BUTTON') saveEditor(); });
+    document.addEventListener('mousedown', function (ev) { var ed = $('editor'); if (!ed.hidden && !ev.target.closest('#editor') && !ev.target.closest('[data-edit]')) ed.hidden = true; });
     $('btnPrint').addEventListener('click', function () { document.querySelector('[data-tab=gantt]').click(); window.print(); });
 
     function setCut(n) { if (n == null) return; M.recalc(S.model, n); $('dataDate').value = iso(n); render(); }

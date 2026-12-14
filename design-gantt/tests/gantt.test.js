@@ -66,6 +66,16 @@ async function check(zip, label) {
   // every XML part must be well-formed enough for a strict parser: balanced counts
   assert.strictEqual((xml.match(/<row /g) || []).length, (xml.match(/<\/row>/g) || []).length);
 
+  // 2a. dates / status typed on the site: applied while the workbook still holds the value they were made on, dropped when the online value changed
+  {
+    const mm = await M.readWorkbook(tinyWorkbook()), e = mm.projects[0].elements[1], key = M.manualKey(e);
+    const man = {}; man[key] = { ps: e.ps + 5, pa: e.pa + 5, st: 'Submitted', base: { ps: e.ps, pa: e.pa, st: e.subst || '' } };
+    const r = M.applyManual(mm, man);
+    assert.strictEqual(r.applied.length, 1); assert.strictEqual(e.ps, man[key].ps); assert.strictEqual(e.subst, 'Submitted'); assert(r.edits.length >= 3);
+    const m2 = await M.readWorkbook(tinyWorkbook()), e2 = m2.projects[0].elements[1], k2 = M.manualKey(e2);
+    const man2 = {}; man2[k2] = { ps: e2.ps + 5, pa: e2.pa, st: 'Submitted', base: { ps: e2.ps - 1, pa: e2.pa, st: e2.subst || '' } };
+    assert.strictEqual(M.applyManual(m2, man2).stale.length, 1); assert.strictEqual(e2.ps, e2.ps);
+  }
   // 2b. revised schedule overlay: matched by element name, written into the Tracker cells
   const rv = M.applyRevised(m, { reviewDays: 15, items: [
     { sr: 1, name: 'Element 1', rev: 'B0', sub: '2026-11-06', status: 'To be Re-submitted' },

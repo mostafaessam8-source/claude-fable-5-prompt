@@ -247,7 +247,7 @@
     var subSpec = { font: { sz: 9, color: C.white }, fill: C.black, h: 'left', indent: 1 };
     for (c = 1; c <= lastCol; c++) styleOnly(2, c, subSpec);
     var srcTxt = String(o.sourceName || lay.sheet), shn = lay.sheet.replace(/"/g, '""');
-    cell(2, 1, 'Saudi Arabia Railways  |  Programme Controls   ·   Gantt v8.4   ·   Fully automatic: every row, date and milestone is a formula reading the ' + lay.sheet + ' sheet   ·   Source file: ' + srcTxt + '   ·   Data date ' + M.fmtDate(cut), subSpec,
+    cell(2, 1, 'Saudi Arabia Railways  |  Programme Controls   ·   Gantt v8.5   ·   Fully automatic: every row, date and milestone is a formula reading the ' + lay.sheet + ' sheet   ·   Source file: ' + srcTxt + '   ·   Data date ' + M.fmtDate(cut), subSpec,
       '"Saudi Arabia Railways  |  Programme Controls   ·   Gantt v7.9   ·   Fully automatic: every row, date and milestone is a formula reading the ' + shn + ' sheet   ·   Source file: ' + srcTxt.replace(/"/g, '""') + '   ·   Data date "&TEXT($C$7,"dd-mmm-yy")');
     merge(2, 1, 2, lastCol); rowH(2, 16); rowH(3, 6);
     rowH(4, 18); rowH(5, 18); rowH(6, 6);
@@ -491,13 +491,13 @@
     return xml.replace(rowRe, function () { return open + '>' + body.slice(0, pos) + cell + body.slice(pos) + '</row>'; });
   }
   async function patchTracker(zip, loc, model) {
-    var edits = model.revised && model.revised.edits;
-    if (!edits || !edits.length) return 0;
+    var edits = ((model.revised && model.revised.edits) || []).concat((model.manual && model.manual.edits) || []);
+    if (!edits.length) return 0;
     var sh = loc.sheets.filter(function (x) { return x.name === model.layout.sheet; })[0];
     if (!sh) return 0;
     var xml = await M.readText(zip, sh.path), n = 0, g = model.layout.g;
     var sty = {};
-    [g.ps, g.pa].forEach(function (col) { var m = new RegExp('<c r="' + col + '\\d+"[^>]*?\\bs="(\\d+)"').exec(xml); sty[col] = m ? m[1] : ''; });
+    [g.ps, g.pa, g.subst].forEach(function (col) { if (!col) return; var m = new RegExp('<c r="' + col + '\\d+"[^>]*?\\bs="(\\d+)"').exec(xml); sty[col] = m ? m[1] : ''; });
     edits.forEach(function (e) { var before = xml; xml = setNumberCell(xml, e.col + e.row, e.value, sty[e.col]); if (xml !== before) n++; });
     zip.file(sh.path, xml);
     return n;
