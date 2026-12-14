@@ -21,11 +21,12 @@
   function isoOf(d) { return M.isNum(d) ? iso(d) : ''; }
   function serialOf(v) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ''); return m ? M.dateToSerial(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))) : null; }
   async function rebuild() { S.model = await buildModel(S.model.meta.cut); render(); }
-  function openEditor(ix, anchor) {
-    var it = $('gantt')._items[ix]; if (!it || it.kind !== 'element') return;
-    var e = it.element, ed = $('editor'), key = M.manualKey(e), has = !!S.manual[key];
-    ed.dataset.key = key; ed.dataset.ix = ix;
-    $('edTitle').textContent = it.label;
+  function elementByRow(row) { var hit = null; S.model.projects.forEach(function (p) { p.elements.forEach(function (e) { if (e.row === row) hit = e; }); }); return hit; }
+  function openEditor(ix, anchor) { var it = $('gantt')._items[ix]; if (it && it.kind === 'element') openEditorFor(it.element, it.label, anchor); }
+  function openEditorFor(e, label, anchor) {
+    var ed = $('editor'), key = M.manualKey(e), has = !!S.manual[key];
+    ed.dataset.key = key; ed.dataset.row = e.row;
+    $('edTitle').textContent = label;
     $('edPs').value = isoOf(e.ps); $('edPa').value = isoOf(e.pa);
     $('edSt').innerHTML = '<option value="">(no status)</option>' + M.SUBMITTAL.map(function (s) { return '<option' + (s === e.subst ? ' selected' : '') + '>' + s + '</option>'; }).join('');
     $('edReset').hidden = !has;
@@ -38,7 +39,7 @@
     $('edPs').focus();
   }
   async function saveEditor() {
-    var ed = $('editor'), key = ed.dataset.key, it = $('gantt')._items[+ed.dataset.ix], e = it && it.element;
+    var ed = $('editor'), key = ed.dataset.key, e = elementByRow(+ed.dataset.row);
     if (!e) return;
     var prev = S.manual[key], base = prev ? prev.base : { ps: M.isNum(e.ps) ? e.ps : null, pa: M.isNum(e.pa) ? e.pa : null, st: e.subst || '' };
     var ps = serialOf($('edPs').value), pa = serialOf($('edPa').value);
@@ -217,10 +218,10 @@
       return '<button type="button" class="chip' + (S.col === c ? ' on' : '') + (cnt ? '' : ' zero') + '" data-col="' + h(c) + '">' + (c || 'All columns') + ' <b>' + cnt + '</b></button>';
     }).join('');
     var rows = bySev.filter(function (k) { return !S.col || k.col === S.col; });
-    $('checksTable').innerHTML = '<thead><tr><th></th><th>Column</th><th>Project</th><th>Element</th><th>Row</th><th>Finding</th></tr></thead><tbody>' +
+    $('checksTable').innerHTML = '<thead><tr><th></th><th>Column</th><th>Project</th><th>Element</th><th>Row</th><th>Finding</th><th></th></tr></thead><tbody>' +
       (rows.length ? rows.map(function (k) {
-        return '<tr><td><span class="sev ' + k.sev + '">' + (k.sev === 'late' ? 'OVERDUE' : k.sev === 'error' ? 'ERROR' : k.sev === 'warn' ? 'WARN' : 'NOTE') + '</span></td><td><span class="coltag">' + h(k.col || '') + '</span></td><td>' + h(k.project) + '</td><td>' + h(k.element) + '</td><td>' + k.row + '</td><td>' + h(k.msg) + '</td></tr>';
-      }).join('') : '<tr><td colspan="6" style="padding:18px;color:#78909c">Nothing to report for this selection.</td></tr>') + '</tbody>';
+        return '<tr><td><span class="sev ' + k.sev + '">' + (k.sev === 'late' ? 'OVERDUE' : k.sev === 'error' ? 'ERROR' : k.sev === 'warn' ? 'WARN' : 'NOTE') + '</span></td><td><span class="coltag">' + h(k.col || '') + '</span></td><td>' + h(k.project) + '</td><td>' + h(k.element) + '</td><td>' + k.row + '</td><td>' + h(k.msg) + '</td><td>' + (elementByRow(k.row) ? '<button class="chip edit" type="button" data-erow="' + k.row + '" title="Edit the dates / status of this line">✎ Edit</button>' : '') + '</td></tr>';
+      }).join('') : '<tr><td colspan="7" style="padding:18px;color:#78909c">Nothing to report for this selection.</td></tr>') + '</tbody>';
   }
 
   function renderRules() {
@@ -293,6 +294,10 @@
     ['dragleave', 'drop'].forEach(function (ev) { document.addEventListener(ev, function (e) { e.preventDefault(); box.classList.remove('over'); }); });
     document.addEventListener('drop', function (e) { var f = e.dataTransfer && e.dataTransfer.files[0]; if (f) loadFile(f); });
     $('btnChange').addEventListener('click', function () { $('drop').hidden = false; $('app').hidden = true; $('topActions').hidden = true; });
+    $('checksTable').addEventListener('click', function (ev) {
+      var b = ev.target.closest('[data-erow]'); if (!b) return;
+      var e = elementByRow(+b.dataset.erow); if (e) openEditorFor(e, e.name, b);
+    });
     $('btnDownload').addEventListener('click', download);
     $('edSave').addEventListener('click', saveEditor); $('edReset').addEventListener('click', resetEditor);
     $('edCancel').addEventListener('click', function () { $('editor').hidden = true; });
@@ -301,7 +306,7 @@
     });
     $('edPa').addEventListener('input', function () { this.dataset.touched = '1'; });
     document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') $('editor').hidden = true; if (ev.key === 'Enter' && !$('editor').hidden && ev.target.closest('#editor') && ev.target.tagName !== 'BUTTON') saveEditor(); });
-    document.addEventListener('mousedown', function (ev) { var ed = $('editor'); if (!ed.hidden && !ev.target.closest('#editor') && !ev.target.closest('[data-edit]')) ed.hidden = true; });
+    document.addEventListener('mousedown', function (ev) { var ed = $('editor'); if (!ed.hidden && !ev.target.closest('#editor') && !ev.target.closest('[data-edit]') && !ev.target.closest('[data-erow]')) ed.hidden = true; });
     $('btnPrint').addEventListener('click', function () { document.querySelector('[data-tab=gantt]').click(); window.print(); });
 
     function setCut(n) { if (n == null) return; M.recalc(S.model, n); $('dataDate').value = iso(n); render(); }

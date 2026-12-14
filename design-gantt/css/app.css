@@ -223,6 +223,7 @@ table.checks { border-collapse: collapse; width: 100%; font-size: 13px; }
 #cCols { flex-basis: 100%; }
 
 /* editing dates on the site */
+.chip.edit { padding: 3px 10px; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .g-cell.edt { cursor: pointer; }
 .g-cell.edt:hover { outline: 2px solid var(--teal); outline-offset: -2px; border-radius: 4px; }
 .pill[data-edit] { cursor: pointer; }
