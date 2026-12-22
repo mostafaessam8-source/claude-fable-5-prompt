@@ -56,6 +56,12 @@ enum ENUM_LOT_MODE
    LOT_INCREASE = 2  // Increasing - each add-on = previous x LotFactor
   };
 
+enum ENUM_SL_MODE
+  {
+   SL_BY_MONEY    = 0, // Money: fixed loss per order, scaled with the balance
+   SL_BY_DISTANCE = 1  // Distance: SL distance from the DISTANCES section
+  };
+
 enum ENUM_ENTRY_LEVEL
   {
    LEVEL_RANGE    = 0, // Breakout: highest high / lowest low of the last N bars
@@ -80,6 +86,11 @@ input double          AutoLotPerMoney  = 0.01;           // ...the base lot grow
 input ENUM_LOT_MODE   LotMode          = LOT_DECREASE;   // Add-on lot calculation
 input double          LotFactor        = 1.5;            // Factor for decreasing / increasing lots
 input int             MaxPositions     = 4;              // Max positions per side (first + add-ons)
+
+input string          _s1b = "===== STOP LOSS =====";
+input ENUM_SL_MODE    StopLossMode     = SL_BY_MONEY;    // How the stop-loss is set
+input double          SLMoneyLoss      = 0.50;           // Money mode: loss per order in account money...
+input double          SLMoneyPer       = 1000;           // ...for every this much balance
 
 input string          _s2 = "===== DISTANCE MODE =====";
 input ENUM_DIST_MODE  DistanceMode     = DIST_USD;       // Which distance set below is used
@@ -154,6 +165,7 @@ double   g_dn          = 0;       // Sell Stop price (level - buffer)
 double   g_atr         = 0;
 int      nB = 0, nS = 0;
 double   lotsB = 0, lotsS = 0, pnlB = 0, pnlS = 0;
+double   hiBLot = 0, loSLot = 0;                // lot of the newest position per side
 double   hiB = 0, loB = 0, hiS = 0, loS = 0;   // highest / lowest open price per side
 double   slB = 0, slS = 0;                     // unified SL per side (best existing)
 double   wcB = 0, wcS = 0;                     // money result if the unified SL is hit
@@ -357,7 +369,7 @@ void ManualOpen(int type)
    double lot = LotFor(n);
    if(!Confirm(StringFormat("%s %.2f lot %s at market?", (type == OP_BUY ? "BUY" : "SELL"), lot, Symbol()))) return;
    RefreshRates();
-   double d  = Dist(D_SL);
+   double d  = SLDist(lot);
    double sl = (type == OP_BUY) ? Ask - d : Bid + d;
    if(OpenMarket(type, lot, sl))
      {
@@ -401,6 +413,27 @@ double Dist(int kind)
      }
    if(v < Point) v = Point;
    return v;
+  }
+
+// money the stop-loss of one order may lose right now
+double SLMoneyNow()
+  {
+   if(SLMoneyPer <= 0) return SLMoneyLoss;
+   return AccountBalance() / SLMoneyPer * SLMoneyLoss;
+  }
+
+// stop-loss distance in price for an order of this lot
+// example: balance 5000, 0.50 per 1000 -> the order may lose 2.50; with 0.05 lot that is 0.50 of price
+double SLDist(double lot)
+  {
+   if(StopLossMode == SL_BY_DISTANCE || lot <= 0) return Dist(D_SL);
+   double ts = MarketInfo(Symbol(), MODE_TICKSIZE);
+   double tv = MarketInfo(Symbol(), MODE_TICKVALUE);
+   if(ts <= 0 || tv <= 0) return Dist(D_SL);
+   double d    = SLMoneyNow() / (lot * tv / ts);
+   double minD = MinDist();
+   if(d < minD) d = minD;   // the broker minimum wins: the real loss is then larger than asked
+   return d;
   }
 
 // broker stop level plus the current spread, with a small margin
@@ -617,7 +650,7 @@ void ManageBasket(int side)
    if(buy ? nB == 0 : nS == 0) return;
    if(TimeCurrent() < g_nextModify) return;
 
-   double slD = Dist(D_SL), tS = Dist(D_TSTART), tD = Dist(D_TDIST), stp = Dist(D_TSTEP);
+   double slD = SLDist(buy ? hiBLot : loSLot), tS = Dist(D_TSTART), tD = Dist(D_TDIST), stp = Dist(D_TSTEP);
    double minD = MarketInfo(Symbol(), MODE_STOPLEVEL) * Point;
    double target;
 
@@ -727,7 +760,7 @@ bool PlacePending(int type, double price, double lot)
    double md  = MinDist();
    if(buy  && price < Ask + md) price = Ask + md;
    if(!buy && price > Bid - md) price = Bid - md;
-   double slD = Dist(D_SL);
+   double slD = SLDist(NormLot(lot));
    double sl  = buy ? price - slD : price + slD;
    price = NormalizeDouble(price, Digits);
    sl    = NormalizeDouble(sl, Digits);
@@ -756,7 +789,7 @@ bool ModifyPending(int ticket, double price)
    if(gap <= freeze) return false;
    if(buy  && price < Ask + md) price = Ask + md;
    if(!buy && price > Bid - md) price = Bid - md;
-   double slD = Dist(D_SL);
+   double slD = SLDist(OrderLots());
    double sl  = buy ? price - slD : price + slD;
    price = NormalizeDouble(price, Digits);
    sl    = NormalizeDouble(sl, Digits);
@@ -906,6 +939,7 @@ double LotFor(int n)
 void CalcState()
   {
    nB = 0; nS = 0; lotsB = 0; lotsS = 0; pnlB = 0; pnlS = 0;
+   hiBLot = 0; loSLot = 0;
    hiB = 0; loB = 0; hiS = 0; loS = 0; slB = 0; slS = 0; wcB = 0; wcS = 0;
    noSLB = false; noSLS = false;
    pendB = 0; pendS = 0; g_dup = 0;
@@ -926,7 +960,7 @@ void CalcState()
       if(t == OP_BUY)
         {
          nB++; lotsB += lots; pnlB += p;
-         if(hiB == 0 || op > hiB) hiB = op;
+         if(hiB == 0 || op > hiB) { hiB = op; hiBLot = lots; }
          if(loB == 0 || op < loB) loB = op;
          if(sl > 0) { if(sl > slB) slB = sl; wcB += (sl - op) * lots * k; }
          else noSLB = true;
@@ -936,7 +970,7 @@ void CalcState()
         {
          nS++; lotsS += lots; pnlS += p;
          if(hiS == 0 || op > hiS) hiS = op;
-         if(loS == 0 || op < loS) loS = op;
+         if(loS == 0 || op < loS) { loS = op; loSLot = lots; }
          if(sl > 0) { if(slS == 0 || sl < slS) slS = sl; wcS += (op - sl) * lots * k; }
          else noSLS = true;
          if(row < MAX_ROWS) g_rowTicket[row++] = OrderTicket();
@@ -1101,8 +1135,11 @@ void RefreshPanel()
      }
    else
       SetTxt(pfx + "P_Dist1", StringFormat("[%s] Entry %.2f from price ($)", DistModeName(), Dist(D_ENTRY)), C_DIM);
-   SetTxt(pfx + "P_Dist2", StringFormat("Step %.2f SL %.2f Trail %.2f/%.2f Opp %.2f",
-                                        Dist(D_STEP), Dist(D_SL), Dist(D_TSTART), Dist(D_TDIST), Dist(D_OPP)), C_DIM);
+   string slTxt = (StopLossMode == SL_BY_MONEY)
+                  ? StringFormat("SL %.2f$=%.2f", SLMoneyNow(), SLDist(LotFor(0)))
+                  : StringFormat("SL %.2f", Dist(D_SL));
+   SetTxt(pfx + "P_Dist2", StringFormat("Step %.2f %s Trail %.2f/%.2f Opp %.2f",
+                                        Dist(D_STEP), slTxt, Dist(D_TSTART), Dist(D_TDIST), Dist(D_OPP)), C_DIM);
 
    //--- baskets
    SetTxt(pfx + "P_BkB1", StringFormat("BUY  basket  %d pos  %.2f lot  P/L %s", nB, lotsB, MoneyStr(pnlB)),
