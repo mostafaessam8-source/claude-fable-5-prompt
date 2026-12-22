@@ -92,6 +92,10 @@ input ENUM_SL_MODE    StopLossMode     = SL_BY_MONEY;    // How the stop-loss is
 input double          SLMoneyLoss      = 0.50;           // Money mode: loss per order in account money...
 input double          SLMoneyPer       = 1000;           // ...for every this much balance
 
+input bool            UseBreakEven     = true;           // Jump SL to break-even once the spread is covered
+input double          BE_TriggerUSD    = 0.10;           // Net profit ($ price) needed before the jump
+input double          BE_LockUSD       = 0.00;           // Profit locked at break-even ($ price, 0 = entry price)
+
 input string          _s2 = "===== DISTANCE MODE =====";
 input ENUM_DIST_MODE  DistanceMode     = DIST_USD;       // Which distance set below is used
 
@@ -746,9 +750,14 @@ void ManageBasket(int side)
    double minD = MarketInfo(Symbol(), MODE_STOPLEVEL) * Point;
    double target;
 
+   // break-even jump: needs a little room, a stop cannot sit on the current price
+   double beTrig = MathMax(BE_TriggerUSD, BE_LockUSD + minD + 2 * Point);
+
    if(buy)
      {
       target = hiB - slD;                                        // newest add-on risks slD
+      // newest position has covered the spread (+trigger): the whole basket can no longer lose
+      if(UseBreakEven && Bid - hiB >= beTrig) target = MathMax(target, hiB + BE_LockUSD);
       // Bid - open is profit AFTER the spread: at 0 the spread is exactly covered
       if(Bid - loB >= tS) target = MathMax(target, Bid - tD);    // trailing
       if(slB > 0 && target < slB + stp) target = slB;            // never back, ignore tiny moves
@@ -758,6 +767,7 @@ void ManageBasket(int side)
    else
      {
       target = loS + slD;
+      if(UseBreakEven && loS - Ask >= beTrig) target = MathMin(target, loS - BE_LockUSD);
       if(hiS - Ask >= tS) target = MathMin(target, Ask + tD);
       if(slS > 0 && target > slS - stp) target = slS;
       target = NormalizeDouble(target, Digits);
