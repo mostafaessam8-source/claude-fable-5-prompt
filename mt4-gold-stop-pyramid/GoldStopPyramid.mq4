@@ -99,7 +99,7 @@ input string          _s3 = "===== DISTANCES: PRICE DOLLARS =====";
 input double          Entry_USD        = 0.50;           // Buy/Sell Stop distance from price
 input double          AddStep_USD      = 0.60;           // Distance between add-on orders
 input double          SL_USD           = 0.50;           // Stop-loss distance of each order
-input double          TrailStart_USD   = 0.30;           // Profit that starts the trailing
+input double          TrailStart_USD   = 0;           // Net profit that starts the trailing (0 = as soon as the spread is covered)
 input double          TrailDist_USD    = 0.30;           // Unified trailing distance
 input double          OppDist_USD      = 0.60;           // Opposite order distance behind price
 input double          TrailStep_USD    = 0.05;           // Minimum move before modifying
@@ -108,7 +108,7 @@ input string          _s4 = "===== DISTANCES: POINTS (3-digit gold) =====";
 input double          Entry_Pts        = 500;           // Buy/Sell Stop distance from price
 input double          AddStep_Pts      = 600;           // Distance between add-on orders
 input double          SL_Pts           = 500;            // Stop-loss distance of each order
-input double          TrailStart_Pts   = 300;           // Profit that starts the trailing
+input double          TrailStart_Pts   = 0;           // Net profit that starts the trailing (0 = as soon as the spread is covered)
 input double          TrailDist_Pts    = 300;           // Unified trailing distance
 input double          OppDist_Pts      = 600;           // Opposite order distance behind price
 input double          TrailStep_Pts    = 50;            // Minimum move before modifying
@@ -119,7 +119,7 @@ input int             ATR_Period       = 14;             // ATR period
 input double          Entry_ATR        = 0.30;           // Buy/Sell Stop distance from price
 input double          AddStep_ATR      = 0.40;           // Distance between add-on orders
 input double          SL_ATR           = 0.50;           // Stop-loss distance of each order
-input double          TrailStart_ATR   = 0.20;           // Profit that starts the trailing
+input double          TrailStart_ATR   = 0;           // Net profit that starts the trailing (0 = as soon as the spread is covered)
 input double          TrailDist_ATR    = 0.20;           // Unified trailing distance
 input double          OppDist_ATR      = 0.40;           // Opposite order distance behind price
 input double          TrailStep_ATR    = 0.03;           // Minimum move before modifying
@@ -435,7 +435,7 @@ bool EditDistance(const string sparam)
       if(sparam != pfx + "EdD" + IntegerToString(f)) continue;
       double v = StringToDouble(ObjectGetString(0, sparam, OBJPROP_TEXT));
       if(f == 0 && EntryLevelMode != LEVEL_DISTANCE) { if(v >= 0) g_buf = v; }      // buffer may be 0
-      else if(v <= 0) g_status = "Distance must be above 0 - kept the old value";
+      else if(v < 0 || (v == 0 && f != 3)) g_status = "Distance must be above 0 - kept the old value";   // T.start may be 0
       else if(f == 2 && StopLossMode == SL_BY_MONEY) g_slMoney = v;
       else g_d[FieldKind(f)] = v;
       SyncEdits();
@@ -749,6 +749,7 @@ void ManageBasket(int side)
    if(buy)
      {
       target = hiB - slD;                                        // newest add-on risks slD
+      // Bid - open is profit AFTER the spread: at 0 the spread is exactly covered
       if(Bid - loB >= tS) target = MathMax(target, Bid - tD);    // trailing
       if(slB > 0 && target < slB + stp) target = slB;            // never back, ignore tiny moves
       target = NormalizeDouble(target, Digits);
