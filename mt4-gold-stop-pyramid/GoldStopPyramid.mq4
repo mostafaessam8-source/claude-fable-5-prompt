@@ -56,7 +56,22 @@ enum ENUM_LOT_MODE
    LOT_INCREASE = 2  // Increasing - each add-on = previous x LotFactor
   };
 
+enum ENUM_ENTRY_LEVEL
+  {
+   LEVEL_RANGE    = 0, // Breakout: highest high / lowest low of the last N bars
+   LEVEL_SWING    = 1, // Breakout: nearest swing high above / swing low below price
+   LEVEL_DISTANCE = 2  // Fixed distance from the current price (Entry distance)
+  };
+
 //--- inputs
+input string          _s0 = "===== ENTRY LEVELS (chart timeframe) =====";
+input ENUM_ENTRY_LEVEL EntryLevelMode  = LEVEL_RANGE;    // Where Buy Stop / Sell Stop are placed
+input int             BreakoutBars     = 20;             // Range: number of closed bars
+input int             SwingStrength    = 3;              // Swing: bars on each side of a swing
+input int             SwingLookback    = 200;            // Swing: bars to search
+input double          BreakoutBuffer_USD = 0.30;         // Extra distance beyond the level ($ price)
+input bool            ShowBreakoutLines = true;          // Draw the breakout levels on the chart
+
 input string          _s1 = "===== LOT =====";
 input double          BaseLot          = 0.03;           // Base lot (first order) - editable on panel
 input bool            AutoLotStart     = false;          // AUTO LOT state when EA is first loaded
@@ -130,6 +145,11 @@ string   g_status      = "Ready - press START, BUY or SELL";
 datetime g_nextSend    = 0;
 datetime g_nextModify  = 0;
 
+//--- breakout levels of the chart the EA is attached to
+bool     g_lvOK        = false;
+double   g_up          = 0;       // Buy Stop price (level + buffer + spread)
+double   g_dn          = 0;       // Sell Stop price (level - buffer)
+
 //--- live state
 double   g_atr         = 0;
 int      nB = 0, nS = 0;
@@ -184,6 +204,7 @@ int OnInit()
 
    for(int i = 0; i < MAX_ROWS; i++) g_rowTicket[i] = -1;
    UpdateATR();
+   UpdateLevels();
    CalcState();
    BuildPanel();
    RefreshPanel();
@@ -396,10 +417,81 @@ string DistModeName()
   }
 
 //+------------------------------------------------------------------+
+//| BREAKOUT LEVELS - always from the chart timeframe, closed bars   |
+//+------------------------------------------------------------------+
+// most recent confirmed swing high above ref / swing low below ref, 0 if none
+double SwingLevel(bool high, double ref)
+  {
+   int n     = MathMax(1, SwingStrength);
+   int limit = MathMin(SwingLookback, Bars - n - 2);
+   for(int i = n + 1; i <= limit; i++)
+     {
+      bool ok = true;
+      if(high)
+        {
+         double h = High[i];
+         if(h <= ref) continue;
+         for(int k = 1; k <= n; k++)
+            if(High[i - k] >= h || High[i + k] > h) { ok = false; break; }
+         if(ok) return h;
+        }
+      else
+        {
+         double l = Low[i];
+         if(l >= ref) continue;
+         for(int k = 1; k <= n; k++)
+            if(Low[i - k] <= l || Low[i + k] < l) { ok = false; break; }
+         if(ok) return l;
+        }
+     }
+   return 0;
+  }
+
+void UpdateLevels()
+  {
+   g_lvOK = false;
+   if(EntryLevelMode == LEVEL_DISTANCE) return;
+   int nb = MathMax(2, BreakoutBars);
+   if(Bars < nb + 3) return;
+
+   double hi = High[iHighest(Symbol(), 0, MODE_HIGH, nb, 1)];
+   double lo = Low[iLowest(Symbol(), 0, MODE_LOW, nb, 1)];
+   if(EntryLevelMode == LEVEL_SWING)
+     {
+      // a swing that price has already crossed is not a breakout level any more
+      double sh = SwingLevel(true, Bid);
+      double sl = SwingLevel(false, Bid);
+      if(sh > 0) hi = sh;
+      if(sl > 0) lo = sl;
+     }
+   if(hi <= 0 || lo <= 0) return;
+   // chart bars are Bid prices: a Buy Stop triggers on Ask, so add the spread
+   g_up   = NormalizeDouble(hi + BreakoutBuffer_USD + (Ask - Bid), Digits);
+   g_dn   = NormalizeDouble(lo - BreakoutBuffer_USD, Digits);
+   g_lvOK = true;
+  }
+
+void HLine(string name, double price, color clr, string text)
+  {
+   if(ObjectFind(0, name) < 0)
+     {
+      ObjectCreate(0, name, OBJ_HLINE, 0, 0, price);
+      ObjectSetInteger(0, name, OBJPROP_STYLE, STYLE_DASH);
+      ObjectSetInteger(0, name, OBJPROP_WIDTH, 1);
+      ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, name, OBJPROP_BACK, true);
+     }
+   ObjectSetDouble(0, name, OBJPROP_PRICE, price);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
+   ObjectSetString(0, name, OBJPROP_TEXT, text);
+  }
+
+//+------------------------------------------------------------------+
 //| ENGINE (every tick)                                              |
 //+------------------------------------------------------------------+
 void Engine()
   {
+   UpdateLevels();
    CalcState();
    if(g_dup > 0) { DeleteTicket(g_dup); CalcState(); }
 
@@ -442,12 +534,24 @@ void Engine()
 //+------------------------------------------------------------------+
 void EnsureStraddle()
   {
-   if(pendB > 0 && pendS > 0) { g_status = "Running - waiting for Buy Stop / Sell Stop"; return; }
-   if(Ask - Bid > MaxSpreadUSD) { g_status = "Spread too high - waiting"; return; }
-   double d   = Dist(D_ENTRY);
    double lot = LotFor(0);
-   if(pendB == 0) PlacePending(OP_BUYSTOP,  Ask + d, lot);
-   if(pendS == 0) PlacePending(OP_SELLSTOP, Bid - d, lot);
+   double md  = MinDist();
+   bool spreadOK = (Ask - Bid <= MaxSpreadUSD);
+
+   // breakout mode: both orders sit on the chart levels and follow them bar by bar
+   double up = g_lvOK ? g_up : Ask + Dist(D_ENTRY);
+   double dn = g_lvOK ? g_dn : Bid - Dist(D_ENTRY);
+   double stp = Dist(D_TSTEP);
+
+   if(pendB == 0)      { if(spreadOK) PlacePending(OP_BUYSTOP, up, lot); }
+   else if(g_lvOK && MathAbs(pendBPrice - up) > stp && up >= Ask + md) ModifyPending(pendB, up);
+
+   if(pendS == 0)      { if(spreadOK) PlacePending(OP_SELLSTOP, dn, lot); }
+   else if(g_lvOK && MathAbs(pendSPrice - dn) > stp && dn <= Bid - md) ModifyPending(pendS, dn);
+
+   if(pendB > 0 && pendS > 0)
+      g_status = g_lvOK ? "Running - orders on the breakout levels" : "Running - waiting for Buy Stop / Sell Stop";
+   else if(!spreadOK) g_status = "Spread too high - waiting";
   }
 
 //+------------------------------------------------------------------+
@@ -487,6 +591,10 @@ void ManagePending(int side)
 
    double opp     = Dist(D_OPP);
    double desired = buy ? Ask + opp : Bid - opp;
+   // breakout mode: the opposite order waits on the chart level instead
+   double mdO = MinDist();
+   if(g_lvOK && buy  && g_up >= Ask + mdO) desired = g_up;
+   if(g_lvOK && !buy && g_dn <= Bid - mdO) desired = g_dn;
    if(ticket == 0)
      {
       if(Ask - Bid > MaxSpreadUSD) return;
@@ -980,10 +1088,21 @@ void RefreshPanel()
    if(MaxPositions > shown) seq += " ...";
    SetTxt(pfx + "P_Lots", seq, C_TEXT);
 
-   SetTxt(pfx + "P_Dist1", StringFormat("[%s] Entry %.2f  Step %.2f  SL %.2f ($)", DistModeName(),
-                                        Dist(D_ENTRY), Dist(D_STEP), Dist(D_SL)), C_DIM);
-   SetTxt(pfx + "P_Dist2", StringFormat("Trail: start %.2f  dist %.2f  opposite %.2f",
-                                        Dist(D_TSTART), Dist(D_TDIST), Dist(D_OPP)), C_DIM);
+   if(g_lvOK)
+     {
+      SetTxt(pfx + "P_Dist1", StringFormat("Breakout %s  BUY %s  SELL %s",
+                                           (EntryLevelMode == LEVEL_SWING ? "swing" : "range"),
+                                           PriceStr(g_up), PriceStr(g_dn)), C_GOLD);
+      if(ShowBreakoutLines)
+        {
+         HLine(pfx + "LnUp", g_up, C_GREEN, "Buy Stop level");
+         HLine(pfx + "LnDn", g_dn, C_RED,   "Sell Stop level");
+        }
+     }
+   else
+      SetTxt(pfx + "P_Dist1", StringFormat("[%s] Entry %.2f from price ($)", DistModeName(), Dist(D_ENTRY)), C_DIM);
+   SetTxt(pfx + "P_Dist2", StringFormat("Step %.2f SL %.2f Trail %.2f/%.2f Opp %.2f",
+                                        Dist(D_STEP), Dist(D_SL), Dist(D_TSTART), Dist(D_TDIST), Dist(D_OPP)), C_DIM);
 
    //--- baskets
    SetTxt(pfx + "P_BkB1", StringFormat("BUY  basket  %d pos  %.2f lot  P/L %s", nB, lotsB, MoneyStr(pnlB)),
