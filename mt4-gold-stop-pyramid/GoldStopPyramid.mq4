@@ -59,6 +59,9 @@ enum ENUM_LOT_MODE
 //--- inputs
 input string          _s1 = "===== LOT =====";
 input double          BaseLot          = 0.03;           // Base lot (first order) - editable on panel
+input bool            AutoLotStart     = false;          // AUTO LOT state when EA is first loaded
+input double          AutoLotMoney     = 1000;           // Auto lot: for every this much balance...
+input double          AutoLotPerMoney  = 0.01;           // ...the base lot grows by this much
 input ENUM_LOT_MODE   LotMode          = LOT_DECREASE;   // Add-on lot calculation
 input double          LotFactor        = 1.5;            // Factor for decreasing / increasing lots
 input int             MaxPositions     = 4;              // Max positions per side (first + add-ons)
@@ -117,6 +120,7 @@ input int             PanelY           = 22;             // Panel Y
 bool     g_inited      = false;
 bool     g_running     = false;   // a cycle is allowed to place orders
 bool     g_autoRestart = false;
+bool     g_autoLot     = false;   // base lot follows the balance
 bool     g_hadPos      = false;   // this cycle already had a filled position
 double   g_lot         = 0.03;
 int      g_lockDay     = -1;      // day-of-year locked by the daily limit
@@ -150,6 +154,7 @@ void SaveState()
    GlobalVariableSet(GV("run"),  g_running ? 1 : 0);
    GlobalVariableSet(GV("auto"), g_autoRestart ? 1 : 0);
    GlobalVariableSet(GV("lot"),  g_lot);
+   GlobalVariableSet(GV("alot"), g_autoLot ? 1 : 0);
   }
 
 //+------------------------------------------------------------------+
@@ -159,6 +164,7 @@ int OnInit()
      {
       g_lot         = NormLot(BaseLot);
       g_autoRestart = AutoRestartStart;
+      g_autoLot     = AutoLotStart;
       g_running     = false;
       // restore the panel state after a terminal restart
       if(!IsTesting() && GlobalVariableCheck(GV("lot")))
@@ -166,6 +172,7 @@ int OnInit()
          g_running     = (GlobalVariableGet(GV("run"))  > 0.5);
          g_autoRestart = (GlobalVariableGet(GV("auto")) > 0.5);
          g_lot         = NormLot(GlobalVariableGet(GV("lot")));
+         if(GlobalVariableCheck(GV("alot"))) g_autoLot = (GlobalVariableGet(GV("alot")) > 0.5);
         }
       if(StartOnLoad) g_running = true;
       if(g_running)   g_status = "Running";
@@ -216,7 +223,8 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
      {
       if(sparam == pfx + "EdLot")
         {
-         g_lot = NormLot(StringToDouble(ObjectGetString(0, sparam, OBJPROP_TEXT)));
+         if(g_autoLot) g_status = "AUTO LOT is ON - turn it off to type a lot";
+         else g_lot = NormLot(StringToDouble(ObjectGetString(0, sparam, OBJPROP_TEXT)));
          SyncEdits();
          SaveState();
          RefreshPanel();
@@ -261,8 +269,16 @@ void HandleClick(const string sparam)
       g_status = "Stopped - pending orders removed, open trades keep their SL";
      }
    else if(sparam == pfx + "BtnAuto")  g_autoRestart = !g_autoRestart;
-   else if(sparam == pfx + "BtnLotM")  { g_lot = NormLot(g_lot - step); SyncEdits(); }
-   else if(sparam == pfx + "BtnLotP")  { g_lot = NormLot(g_lot + step); SyncEdits(); }
+   else if(sparam == pfx + "BtnALot")  { g_autoLot = !g_autoLot; SyncEdits(); }
+   else if(sparam == pfx + "BtnLotM" || sparam == pfx + "BtnLotP")
+     {
+      if(g_autoLot) g_status = "AUTO LOT is ON - turn it off to change the lot by hand";
+      else
+        {
+         g_lot = NormLot(g_lot + (sparam == pfx + "BtnLotP" ? step : -step));
+         SyncEdits();
+        }
+     }
    else if(sparam == pfx + "BtnBuy")   ManualOpen(OP_BUY);
    else if(sparam == pfx + "BtnSell")  ManualOpen(OP_SELL);
    else if(sparam == pfx + "BtnCAll")
@@ -757,13 +773,22 @@ double NormLot(double lot)
    return NormalizeDouble(lot, 2);
   }
 
+// base lot: typed on the panel, or grown with the balance when AUTO LOT is on
+// example: AutoLotMoney 1000, AutoLotPerMoney 0.01, balance 3500 -> 0.03
+double BaseLotNow()
+  {
+   if(!g_autoLot || AutoLotMoney <= 0 || AutoLotPerMoney <= 0) return NormLot(g_lot);
+   return NormLot(MathFloor(AccountBalance() / AutoLotMoney) * AutoLotPerMoney);
+  }
+
 // lot of the order that will become position number n (0 = first) of a side
 double LotFor(int n)
   {
    double f = MathMax(1.0, LotFactor);
-   double l = g_lot;
-   if(LotMode == LOT_DECREASE) l = g_lot / MathPow(f, n);
-   if(LotMode == LOT_INCREASE) l = g_lot * MathPow(f, n);
+   double b = BaseLotNow();
+   double l = b;
+   if(LotMode == LOT_DECREASE) l = b / MathPow(f, n);
+   if(LotMode == LOT_INCREASE) l = b * MathPow(f, n);
    return NormLot(l);
   }
 
@@ -871,7 +896,7 @@ void BuildPanel()
    Btn(pfx + "BtnLotM", "-", x + 70, y + 8, 22, 22, C_BTN, clrWhite, 10);
    Edt(pfx + "EdLot", "", x + 94, y + 8, 62, 22);
    Btn(pfx + "BtnLotP", "+", x + 158, y + 8, 22, 22, C_BTN, clrWhite, 10);
-   Lbl(pfx + "P_LMode", "", x + 192, y + 12, C_DIM, 8, "Arial");
+   Btn(pfx + "BtnALot", "AUTO LOT: OFF", x + 192, y + 8, 166, 22, C_BTN, clrWhite, 8);
    Lbl(pfx + "P_Lots",  "", x + 14, y + 38, C_TEXT, 8, "Consolas");
    Lbl(pfx + "P_Dist1", "", x + 14, y + 54, C_DIM,  8, "Consolas");
    Lbl(pfx + "P_Dist2", "", x + 14, y + 69, C_DIM,  8, "Consolas");
@@ -917,7 +942,7 @@ void BuildPanel()
 
 void SyncEdits()
   {
-   ObjectSetString(0, pfx + "EdLot", OBJPROP_TEXT, DoubleToString(g_lot, 2));
+   ObjectSetString(0, pfx + "EdLot", OBJPROP_TEXT, DoubleToString(BaseLotNow(), 2));
   }
 
 void RefreshPanel()
@@ -941,12 +966,15 @@ void RefreshPanel()
    SetTxt(pfx + "P_Stat", g_status, C_GOLD);
 
    //--- lot + distances
-   string lm = "Lots: fixed";
-   if(LotMode == LOT_DECREASE) lm = "Lots: decreasing / " + DoubleToString(MathMax(1.0, LotFactor), 2);
-   if(LotMode == LOT_INCREASE) lm = "Lots: increasing x " + DoubleToString(MathMax(1.0, LotFactor), 2);
-   SetTxt(pfx + "P_LMode", lm, C_DIM);
+   if(g_autoLot) SyncEdits();   // the base lot follows the balance
+   ObjectSetString(0, pfx + "BtnALot", OBJPROP_TEXT,
+                   g_autoLot ? StringFormat("AUTO: %.2f per %.0f", AutoLotPerMoney, AutoLotMoney) : "AUTO LOT: OFF");
+   ObjectSetInteger(0, pfx + "BtnALot", OBJPROP_BGCOLOR, g_autoLot ? C_BLUE : C_BTN);
+   string lm = "Fixed:";
+   if(LotMode == LOT_DECREASE) lm = "Decreasing /" + DoubleToString(MathMax(1.0, LotFactor), 2) + ":";
+   if(LotMode == LOT_INCREASE) lm = "Increasing x" + DoubleToString(MathMax(1.0, LotFactor), 2) + ":";
 
-   string seq = "Sequence:";
+   string seq = lm;
    int shown = MathMin(MathMax(1, MaxPositions), 6);
    for(int i = 0; i < shown; i++) seq += " " + DoubleToString(LotFor(i), 2);
    if(MaxPositions > shown) seq += " ...";
