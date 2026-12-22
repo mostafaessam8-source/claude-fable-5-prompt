@@ -87,7 +87,7 @@ input ENUM_DIST_MODE  DistanceMode     = DIST_USD;       // Which distance set b
 input string          _s3 = "===== DISTANCES: PRICE DOLLARS =====";
 input double          Entry_USD        = 1.50;           // Buy/Sell Stop distance from price
 input double          AddStep_USD      = 2.00;           // Distance between add-on orders
-input double          SL_USD           = 3.00;           // Stop-loss distance of each order
+input double          SL_USD           = 0.50;           // Stop-loss distance of each order
 input double          TrailStart_USD   = 2.00;           // Profit that starts the trailing
 input double          TrailDist_USD    = 2.50;           // Unified trailing distance
 input double          OppDist_USD      = 2.00;           // Opposite order distance behind price
@@ -96,7 +96,7 @@ input double          TrailStep_USD    = 0.30;           // Minimum move before 
 input string          _s4 = "===== DISTANCES: POINTS (3-digit gold) =====";
 input double          Entry_Pts        = 1500;           // Buy/Sell Stop distance from price
 input double          AddStep_Pts      = 2000;           // Distance between add-on orders
-input double          SL_Pts           = 3000;           // Stop-loss distance of each order
+input double          SL_Pts           = 500;            // Stop-loss distance of each order
 input double          TrailStart_Pts   = 2000;           // Profit that starts the trailing
 input double          TrailDist_Pts    = 2500;           // Unified trailing distance
 input double          OppDist_Pts      = 2000;           // Opposite order distance behind price
