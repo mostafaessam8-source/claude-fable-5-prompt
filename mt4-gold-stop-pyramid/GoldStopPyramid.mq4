@@ -152,6 +152,14 @@ double   g_lot         = 0.03;
 int      g_lockDay     = -1;      // day-of-year locked by the daily limit
 string   g_status      = "Ready - press START, BUY or SELL";
 
+//--- distances shown and edited on the panel, in the unit of DistanceMode
+//    (dollars, points or ATR multipliers); they start from the inputs
+double   g_d[7];
+double   g_buf         = 0.10;    // breakout buffer ($ price)
+double   g_slMoney     = 0.50;    // money-mode stop-loss per SLMoneyPer of balance
+double   g_sig         = -1;      // fingerprint of the inputs the panel values came from
+double   g_sigLot      = -1;
+
 //--- throttles after a failed request
 datetime g_nextSend    = 0;
 datetime g_nextModify  = 0;
@@ -187,6 +195,46 @@ void SaveState()
    GlobalVariableSet(GV("auto"), g_autoRestart ? 1 : 0);
    GlobalVariableSet(GV("lot"),  g_lot);
    GlobalVariableSet(GV("alot"), g_autoLot ? 1 : 0);
+   for(int i = 0; i < 7; i++) GlobalVariableSet(GV("d" + IntegerToString(i)), g_d[i]);
+   GlobalVariableSet(GV("buf"), g_buf);
+   GlobalVariableSet(GV("slm"), g_slMoney);
+   GlobalVariableSet(GV("sig"), g_sig);
+  }
+
+// value of one distance input in the given mode
+double InVal(int kind, int mode)
+  {
+   double usd = 0, pts = 0, mul = 0;
+   switch(kind)
+     {
+      case D_ENTRY:  usd = Entry_USD;      pts = Entry_Pts;      mul = Entry_ATR;      break;
+      case D_STEP:   usd = AddStep_USD;    pts = AddStep_Pts;    mul = AddStep_ATR;    break;
+      case D_SL:     usd = SL_USD;         pts = SL_Pts;         mul = SL_ATR;         break;
+      case D_TSTART: usd = TrailStart_USD; pts = TrailStart_Pts; mul = TrailStart_ATR; break;
+      case D_TDIST:  usd = TrailDist_USD;  pts = TrailDist_Pts;  mul = TrailDist_ATR;  break;
+      case D_OPP:    usd = OppDist_USD;    pts = OppDist_Pts;    mul = OppDist_ATR;    break;
+      case D_TSTEP:  usd = TrailStep_USD;  pts = TrailStep_Pts;  mul = TrailStep_ATR;  break;
+     }
+   if(mode == DIST_POINTS) return pts;
+   if(mode == DIST_ATR)    return mul;
+   return usd;
+  }
+
+// changes whenever a distance-related input is changed in the EA settings
+double InputSig()
+  {
+   double sig = DistanceMode * 1000.0 + StopLossMode * 100.0 + EntryLevelMode * 10.0;
+   for(int i = 0; i < 7; i++) sig += InVal(i, DistanceMode) * (i + 1.37);
+   sig += BreakoutBuffer_USD * 11.3 + SLMoneyLoss * 17.9;
+   return sig;
+  }
+
+void LoadDistInputs()
+  {
+   for(int i = 0; i < 7; i++) g_d[i] = InVal(i, DistanceMode);
+   g_buf     = BreakoutBuffer_USD;
+   g_slMoney = SLMoneyLoss;
+   g_sig     = InputSig();
   }
 
 //+------------------------------------------------------------------+
@@ -194,6 +242,8 @@ int OnInit()
   {
    if(!g_inited)
      {
+      LoadDistInputs();
+      g_sigLot      = BaseLot;
       g_lot         = NormLot(BaseLot);
       g_autoRestart = AutoRestartStart;
       g_autoLot     = AutoLotStart;
@@ -205,10 +255,24 @@ int OnInit()
          g_autoRestart = (GlobalVariableGet(GV("auto")) > 0.5);
          g_lot         = NormLot(GlobalVariableGet(GV("lot")));
          if(GlobalVariableCheck(GV("alot"))) g_autoLot = (GlobalVariableGet(GV("alot")) > 0.5);
+         // panel distances are restored only if the inputs are still the ones they were edited from
+         if(GlobalVariableCheck(GV("sig")) && MathAbs(GlobalVariableGet(GV("sig")) - g_sig) < 0.0000001)
+           {
+            for(int i = 0; i < 7; i++)
+               if(GlobalVariableCheck(GV("d" + IntegerToString(i)))) g_d[i] = GlobalVariableGet(GV("d" + IntegerToString(i)));
+            if(GlobalVariableCheck(GV("buf"))) g_buf     = GlobalVariableGet(GV("buf"));
+            if(GlobalVariableCheck(GV("slm"))) g_slMoney = GlobalVariableGet(GV("slm"));
+           }
         }
       if(StartOnLoad) g_running = true;
       if(g_running)   g_status = "Running";
       g_inited = true;
+     }
+   else
+     {
+      // settings window (F7): changed inputs replace what was typed on the panel
+      if(MathAbs(InputSig() - g_sig) > 0.0000001) LoadDistInputs();
+      if(BaseLot != g_sigLot) { g_sigLot = BaseLot; g_lot = NormLot(BaseLot); }
      }
    if(Digits != 3)
       Print("GoldStopPyramid: tuned for 3-digit gold, this symbol has ", Digits,
@@ -254,6 +318,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
   {
    if(id == CHARTEVENT_OBJECT_ENDEDIT)
      {
+      if(EditDistance(sparam)) return;
       if(sparam == pfx + "EdLot")
         {
          if(g_autoLot) g_status = "AUTO LOT is ON - turn it off to type a lot";
@@ -348,6 +413,40 @@ void HandleClick(const string sparam)
    RefreshPanel();
   }
 
+// field number -> distance kind (field 0 = Entry or breakout Buffer, field 2 = SL)
+int FieldKind(int f)
+  {
+   int kinds[6] = {D_ENTRY, D_STEP, D_SL, D_TSTART, D_TDIST, D_OPP};
+   return kinds[f];
+  }
+
+string FieldText(int f)
+  {
+   if(f == 0 && EntryLevelMode != LEVEL_DISTANCE) return DoubleToString(g_buf, 2);
+   if(f == 2 && StopLossMode == SL_BY_MONEY)      return DoubleToString(g_slMoney, 2);
+   return DoubleToString(g_d[FieldKind(f)], (DistanceMode == DIST_POINTS ? 0 : 2));
+  }
+
+// a distance field was edited on the panel; returns true if sparam was one of them
+bool EditDistance(const string sparam)
+  {
+   for(int f = 0; f < 6; f++)
+     {
+      if(sparam != pfx + "EdD" + IntegerToString(f)) continue;
+      double v = StringToDouble(ObjectGetString(0, sparam, OBJPROP_TEXT));
+      if(f == 0 && EntryLevelMode != LEVEL_DISTANCE) { if(v >= 0) g_buf = v; }      // buffer may be 0
+      else if(v <= 0) g_status = "Distance must be above 0 - kept the old value";
+      else if(f == 2 && StopLossMode == SL_BY_MONEY) g_slMoney = v;
+      else g_d[FieldKind(f)] = v;
+      SyncEdits();
+      SaveState();
+      UpdateLevels();
+      RefreshPanel();
+      return true;
+     }
+   return false;
+  }
+
 bool Confirm(string q)
   {
    if(!ConfirmActions || IsTesting()) return true;
@@ -390,20 +489,11 @@ void UpdateATR()
 
 double Dist(int kind)
   {
-   double usd = 0, pts = 0, mul = 0;
-   switch(kind)
-     {
-      case D_ENTRY:  usd = Entry_USD;      pts = Entry_Pts;      mul = Entry_ATR;      break;
-      case D_STEP:   usd = AddStep_USD;    pts = AddStep_Pts;    mul = AddStep_ATR;    break;
-      case D_SL:     usd = SL_USD;         pts = SL_Pts;         mul = SL_ATR;         break;
-      case D_TSTART: usd = TrailStart_USD; pts = TrailStart_Pts; mul = TrailStart_ATR; break;
-      case D_TDIST:  usd = TrailDist_USD;  pts = TrailDist_Pts;  mul = TrailDist_ATR;  break;
-      case D_OPP:    usd = OppDist_USD;    pts = OppDist_Pts;    mul = OppDist_ATR;    break;
-      case D_TSTEP:  usd = TrailStep_USD;  pts = TrailStep_Pts;  mul = TrailStep_ATR;  break;
-     }
-   double v = usd;
-   if(DistanceMode == DIST_POINTS) v = pts * Point;
-   if(DistanceMode == DIST_ATR && g_atr > 0) v = mul * g_atr;   // falls back to dollars until ATR is ready
+   if(kind < 0 || kind > 6) return Point;
+   double v = g_d[kind];                                  // panel value, in the unit of DistanceMode
+   if(DistanceMode == DIST_POINTS) v = g_d[kind] * Point;
+   if(DistanceMode == DIST_ATR)
+      v = (g_atr > 0) ? g_d[kind] * g_atr : InVal(kind, DIST_USD);   // dollars until ATR is ready
 
    // every distance that positions an order must respect the broker minimum
    if(kind != D_TSTART && kind != D_TSTEP)
@@ -418,8 +508,8 @@ double Dist(int kind)
 // money the stop-loss of one order may lose right now
 double SLMoneyNow()
   {
-   if(SLMoneyPer <= 0) return SLMoneyLoss;
-   return AccountBalance() / SLMoneyPer * SLMoneyLoss;
+   if(SLMoneyPer <= 0) return g_slMoney;
+   return AccountBalance() / SLMoneyPer * g_slMoney;
   }
 
 // stop-loss distance in price - the SAME for every order of the cycle.
@@ -501,8 +591,8 @@ void UpdateLevels()
      }
    if(hi <= 0 || lo <= 0) return;
    // chart bars are Bid prices: a Buy Stop triggers on Ask, so add the spread
-   g_up   = NormalizeDouble(hi + BreakoutBuffer_USD + (Ask - Bid), Digits);
-   g_dn   = NormalizeDouble(lo - BreakoutBuffer_USD, Digits);
+   g_up   = NormalizeDouble(hi + g_buf + (Ask - Bid), Digits);
+   g_dn   = NormalizeDouble(lo - g_buf, Digits);
    g_lvOK = true;
   }
 
@@ -1002,7 +1092,7 @@ void BuildPanel()
    ObjectsDeleteAll(0, pfx);
    int x = PanelX, y = PanelY, w = PANEL_W;
    int hPos   = 30 + MAX_ROWS * 17;
-   int hTotal = 30 + 70 + 62 + 92 + 48 + 54 + 108 + hPos + 6;
+   int hTotal = 30 + 70 + 62 + 160 + 48 + 54 + 108 + hPos + 6;
    Rect(pfx + "P_Bg", x, y, w, hTotal, C_BG, C_BORDER);
 
    //--- header
@@ -1035,7 +1125,7 @@ void BuildPanel()
    y += 62;
 
    //--- lot + distances
-   Rect(pfx + "P_SecL", x + 6, y, w - 12, 88, C_SECTION, C_BORDER);
+   Rect(pfx + "P_SecL", x + 6, y, w - 12, 156, C_SECTION, C_BORDER);
    Lbl(pfx + "P_LLot", "Base lot", x + 14, y + 12, C_DIM, 8, "Arial");
    Btn(pfx + "BtnLotM", "-", x + 70, y + 8, 22, 22, C_BTN, clrWhite, 10);
    Edt(pfx + "EdLot", "", x + 94, y + 8, 62, 22);
@@ -1044,7 +1134,23 @@ void BuildPanel()
    Lbl(pfx + "P_Lots",  "", x + 14, y + 38, C_TEXT, 8, "Consolas");
    Lbl(pfx + "P_Dist1", "", x + 14, y + 54, C_DIM,  8, "Consolas");
    Lbl(pfx + "P_Dist2", "", x + 14, y + 69, C_DIM,  8, "Consolas");
-   y += 92;
+   // editable distances: 2 rows x 3 fields
+   Lbl(pfx + "P_EdCap", "", x + 14, y + 86, C_GOLD, 7, "Arial Bold");
+   string cap[6];
+   cap[0] = (EntryLevelMode != LEVEL_DISTANCE) ? "Buffer" : "Entry";
+   cap[1] = "Step";
+   cap[2] = (StopLossMode == SL_BY_MONEY) ? "SL money" : "SL";
+   cap[3] = "T.start";
+   cap[4] = "T.dist";
+   cap[5] = "Opposite";
+   for(int f = 0; f < 6; f++)
+     {
+      int cx = x + 14 + (f % 3) * 116;
+      int cy = y + 102 + (f / 3) * 26;
+      Lbl(pfx + "P_EdL" + IntegerToString(f), cap[f], cx, cy + 4, C_DIM, 8, "Arial");
+      Edt(pfx + "EdD" + IntegerToString(f), "", cx + 52, cy, 56, 22);
+     }
+   y += 160;
 
    //--- market buttons
    Btn(pfx + "BtnBuy",  "BUY NOW",  x + 6,   y + 4, 178, 36, C_GREEN, clrWhite, 12);
@@ -1086,6 +1192,7 @@ void BuildPanel()
 
 void SyncEdits()
   {
+   for(int f = 0; f < 6; f++) ObjectSetString(0, pfx + "EdD" + IntegerToString(f), OBJPROP_TEXT, FieldText(f));
    ObjectSetString(0, pfx + "EdLot", OBJPROP_TEXT, DoubleToString(BaseLotNow(), 2));
   }
 
@@ -1142,6 +1249,12 @@ void RefreshPanel()
                   : StringFormat("SL %.2f", Dist(D_SL));
    SetTxt(pfx + "P_Dist2", StringFormat("Step %.2f %s Trail %.2f/%.2f Opp %.2f",
                                         Dist(D_STEP), slTxt, Dist(D_TSTART), Dist(D_TDIST), Dist(D_OPP)), C_DIM);
+
+   string unit = "PRICE $";
+   if(DistanceMode == DIST_POINTS) unit = "POINTS";
+   if(DistanceMode == DIST_ATR)    unit = "ATR x";
+   SetTxt(pfx + "P_EdCap", "EDIT: DISTANCES IN " + unit + (StopLossMode == SL_BY_MONEY ?
+          StringFormat("  |  SL = MONEY PER %.0f BALANCE", SLMoneyPer) : ""), C_GOLD);
 
    //--- baskets
    SetTxt(pfx + "P_BkB1", StringFormat("BUY  basket  %d pos  %.2f lot  P/L %s", nB, lotsB, MoneyStr(pnlB)),
