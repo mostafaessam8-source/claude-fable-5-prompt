@@ -194,6 +194,7 @@ void OnDeinit(const int reason)
 
 void OnTick()
   {
+   PollButtons();
    UpdateATR();
    Engine();
    CalcState();
@@ -225,6 +226,28 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(id != CHARTEVENT_OBJECT_CLICK) return;
    if(StringFind(sparam, pfx) != 0)  return;
    if(ObjectGetInteger(0, sparam, OBJPROP_TYPE) != OBJ_BUTTON) return;
+   HandleClick(sparam);
+  }
+
+//+------------------------------------------------------------------+
+//| Strategy Tester (visual mode): OnChartEvent is never called      |
+//| there, so pressed buttons are detected by reading their state.   |
+//+------------------------------------------------------------------+
+void PollButtons()
+  {
+   if(!IsTesting() || !IsVisualMode()) return;
+   string clicked = "";
+   for(int i = ObjectsTotal(0, -1, OBJ_BUTTON) - 1; i >= 0; i--)
+     {
+      string n = ObjectName(0, i, -1, OBJ_BUTTON);
+      if(StringFind(n, pfx) != 0) continue;
+      if(ObjectGetInteger(0, n, OBJPROP_STATE) != 0) { clicked = n; break; }
+     }
+   if(clicked != "") HandleClick(clicked);
+  }
+
+void HandleClick(const string sparam)
+  {
    ObjectSetInteger(0, sparam, OBJPROP_STATE, false);
 
    double step = MathMax(MarketInfo(Symbol(), MODE_LOTSTEP), 0.01);
@@ -278,7 +301,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
 
 bool Confirm(string q)
   {
-   if(!ConfirmActions) return true;
+   if(!ConfirmActions || IsTesting()) return true;
    return (MessageBox(q, "GoldStopPyramid", MB_YESNO | MB_ICONQUESTION) == IDYES);
   }
 
