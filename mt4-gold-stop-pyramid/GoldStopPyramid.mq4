@@ -72,10 +72,10 @@ enum ENUM_ENTRY_LEVEL
 //--- inputs
 input string          _s0 = "===== ENTRY LEVELS (chart timeframe) =====";
 input ENUM_ENTRY_LEVEL EntryLevelMode  = LEVEL_RANGE;    // Where Buy Stop / Sell Stop are placed
-input int             BreakoutBars     = 20;             // Range: number of closed bars
+input int             BreakoutBars     = 6;             // Range: number of closed bars
 input int             SwingStrength    = 3;              // Swing: bars on each side of a swing
 input int             SwingLookback    = 200;            // Swing: bars to search
-input double          BreakoutBuffer_USD = 0.30;         // Extra distance beyond the level ($ price)
+input double          BreakoutBuffer_USD = 0.10;         // Extra distance beyond the level ($ price)
 input bool            ShowBreakoutLines = true;          // Draw the breakout levels on the chart
 
 input string          _s1 = "===== LOT =====";
@@ -96,44 +96,44 @@ input string          _s2 = "===== DISTANCE MODE =====";
 input ENUM_DIST_MODE  DistanceMode     = DIST_USD;       // Which distance set below is used
 
 input string          _s3 = "===== DISTANCES: PRICE DOLLARS =====";
-input double          Entry_USD        = 1.50;           // Buy/Sell Stop distance from price
-input double          AddStep_USD      = 2.00;           // Distance between add-on orders
+input double          Entry_USD        = 0.50;           // Buy/Sell Stop distance from price
+input double          AddStep_USD      = 0.60;           // Distance between add-on orders
 input double          SL_USD           = 0.50;           // Stop-loss distance of each order
-input double          TrailStart_USD   = 2.00;           // Profit that starts the trailing
-input double          TrailDist_USD    = 2.50;           // Unified trailing distance
-input double          OppDist_USD      = 2.00;           // Opposite order distance behind price
-input double          TrailStep_USD    = 0.30;           // Minimum move before modifying
+input double          TrailStart_USD   = 0.30;           // Profit that starts the trailing
+input double          TrailDist_USD    = 0.30;           // Unified trailing distance
+input double          OppDist_USD      = 0.60;           // Opposite order distance behind price
+input double          TrailStep_USD    = 0.05;           // Minimum move before modifying
 
 input string          _s4 = "===== DISTANCES: POINTS (3-digit gold) =====";
-input double          Entry_Pts        = 1500;           // Buy/Sell Stop distance from price
-input double          AddStep_Pts      = 2000;           // Distance between add-on orders
+input double          Entry_Pts        = 500;           // Buy/Sell Stop distance from price
+input double          AddStep_Pts      = 600;           // Distance between add-on orders
 input double          SL_Pts           = 500;            // Stop-loss distance of each order
-input double          TrailStart_Pts   = 2000;           // Profit that starts the trailing
-input double          TrailDist_Pts    = 2500;           // Unified trailing distance
-input double          OppDist_Pts      = 2000;           // Opposite order distance behind price
-input double          TrailStep_Pts    = 300;            // Minimum move before modifying
+input double          TrailStart_Pts   = 300;           // Profit that starts the trailing
+input double          TrailDist_Pts    = 300;           // Unified trailing distance
+input double          OppDist_Pts      = 600;           // Opposite order distance behind price
+input double          TrailStep_Pts    = 50;            // Minimum move before modifying
 
 input string          _s5 = "===== DISTANCES: ATR MULTIPLIERS =====";
-input ENUM_TIMEFRAMES ATR_Timeframe    = PERIOD_M15;     // ATR timeframe
+input ENUM_TIMEFRAMES ATR_Timeframe    = PERIOD_M5;     // ATR timeframe
 input int             ATR_Period       = 14;             // ATR period
-input double          Entry_ATR        = 0.50;           // Buy/Sell Stop distance from price
-input double          AddStep_ATR      = 0.80;           // Distance between add-on orders
-input double          SL_ATR           = 1.20;           // Stop-loss distance of each order
-input double          TrailStart_ATR   = 0.80;           // Profit that starts the trailing
-input double          TrailDist_ATR    = 1.00;           // Unified trailing distance
-input double          OppDist_ATR      = 0.80;           // Opposite order distance behind price
-input double          TrailStep_ATR    = 0.10;           // Minimum move before modifying
+input double          Entry_ATR        = 0.30;           // Buy/Sell Stop distance from price
+input double          AddStep_ATR      = 0.40;           // Distance between add-on orders
+input double          SL_ATR           = 0.50;           // Stop-loss distance of each order
+input double          TrailStart_ATR   = 0.20;           // Profit that starts the trailing
+input double          TrailDist_ATR    = 0.20;           // Unified trailing distance
+input double          OppDist_ATR      = 0.40;           // Opposite order distance behind price
+input double          TrailStep_ATR    = 0.03;           // Minimum move before modifying
 
 input string          _s6 = "===== CYCLE =====";
 input bool            UseOppositeOrder = true;           // Keep a trailing opposite stop order
-input bool            AutoRestartStart = false;          // AUTO-RESTART state when EA is first loaded
+input bool            AutoRestartStart = true;          // AUTO-RESTART state when EA is first loaded
 input bool            StartOnLoad      = false;          // Start a cycle on load (use for backtests)
 input double          CycleProfitUSD   = 0;              // Close everything at this floating profit (0 = off)
 
 input string          _s7 = "===== PROTECTION =====";
 input double          DailyLossLimit   = 0;              // Stop for the day at this loss in money (0 = off)
 input double          DailyProfitTarget = 0;             // Stop for the day at this profit in money (0 = off)
-input double          MaxSpreadUSD     = 0.60;           // Max spread for placing new orders ($ price)
+input double          MaxSpreadUSD     = 0.30;           // Max spread for placing new orders ($ price)
 
 input string          _s8 = "===== GENERAL =====";
 input int             Slippage         = 50;             // Slippage (points)
@@ -369,7 +369,7 @@ void ManualOpen(int type)
    double lot = LotFor(n);
    if(!Confirm(StringFormat("%s %.2f lot %s at market?", (type == OP_BUY ? "BUY" : "SELL"), lot, Symbol()))) return;
    RefreshRates();
-   double d  = SLDist(lot);
+   double d  = SLDist();
    double sl = (type == OP_BUY) ? Ask - d : Bid + d;
    if(OpenMarket(type, lot, sl))
      {
@@ -422,10 +422,12 @@ double SLMoneyNow()
    return AccountBalance() / SLMoneyPer * SLMoneyLoss;
   }
 
-// stop-loss distance in price for an order of this lot
-// example: balance 5000, 0.50 per 1000 -> the order may lose 2.50; with 0.05 lot that is 0.50 of price
-double SLDist(double lot)
+// stop-loss distance in price - the SAME for every order of the cycle.
+// It is sized so that the FIRST order (base lot) loses SLMoneyNow() at its stop.
+// example: balance 5000, 0.50 per 1000 -> 2.50; base lot 0.05 -> 0.50 of price for all orders
+double SLDist()
   {
+   double lot = LotFor(0);
    if(StopLossMode == SL_BY_DISTANCE || lot <= 0) return Dist(D_SL);
    double ts = MarketInfo(Symbol(), MODE_TICKSIZE);
    double tv = MarketInfo(Symbol(), MODE_TICKVALUE);
@@ -624,10 +626,10 @@ void ManagePending(int side)
 
    double opp     = Dist(D_OPP);
    double desired = buy ? Ask + opp : Bid - opp;
-   // breakout mode: the opposite order waits on the chart level instead
+   // breakout mode: use the chart level when it is closer to the price than OppDist
    double mdO = MinDist();
-   if(g_lvOK && buy  && g_up >= Ask + mdO) desired = g_up;
-   if(g_lvOK && !buy && g_dn <= Bid - mdO) desired = g_dn;
+   if(g_lvOK && buy  && g_up >= Ask + mdO) desired = MathMin(desired, g_up);
+   if(g_lvOK && !buy && g_dn <= Bid - mdO) desired = MathMax(desired, g_dn);
    if(ticket == 0)
      {
       if(Ask - Bid > MaxSpreadUSD) return;
@@ -650,7 +652,7 @@ void ManageBasket(int side)
    if(buy ? nB == 0 : nS == 0) return;
    if(TimeCurrent() < g_nextModify) return;
 
-   double slD = SLDist(buy ? hiBLot : loSLot), tS = Dist(D_TSTART), tD = Dist(D_TDIST), stp = Dist(D_TSTEP);
+   double slD = SLDist(), tS = Dist(D_TSTART), tD = Dist(D_TDIST), stp = Dist(D_TSTEP);
    double minD = MarketInfo(Symbol(), MODE_STOPLEVEL) * Point;
    double target;
 
@@ -760,7 +762,7 @@ bool PlacePending(int type, double price, double lot)
    double md  = MinDist();
    if(buy  && price < Ask + md) price = Ask + md;
    if(!buy && price > Bid - md) price = Bid - md;
-   double slD = SLDist(NormLot(lot));
+   double slD = SLDist();
    double sl  = buy ? price - slD : price + slD;
    price = NormalizeDouble(price, Digits);
    sl    = NormalizeDouble(sl, Digits);
@@ -789,7 +791,7 @@ bool ModifyPending(int ticket, double price)
    if(gap <= freeze) return false;
    if(buy  && price < Ask + md) price = Ask + md;
    if(!buy && price > Bid - md) price = Bid - md;
-   double slD = SLDist(OrderLots());
+   double slD = SLDist();
    double sl  = buy ? price - slD : price + slD;
    price = NormalizeDouble(price, Digits);
    sl    = NormalizeDouble(sl, Digits);
@@ -1136,7 +1138,7 @@ void RefreshPanel()
    else
       SetTxt(pfx + "P_Dist1", StringFormat("[%s] Entry %.2f from price ($)", DistModeName(), Dist(D_ENTRY)), C_DIM);
    string slTxt = (StopLossMode == SL_BY_MONEY)
-                  ? StringFormat("SL %.2f$=%.2f", SLMoneyNow(), SLDist(LotFor(0)))
+                  ? StringFormat("SL %.2f$=%.2f", SLMoneyNow(), SLDist())
                   : StringFormat("SL %.2f", Dist(D_SL));
    SetTxt(pfx + "P_Dist2", StringFormat("Step %.2f %s Trail %.2f/%.2f Opp %.2f",
                                         Dist(D_STEP), slTxt, Dist(D_TSTART), Dist(D_TDIST), Dist(D_OPP)), C_DIM);
