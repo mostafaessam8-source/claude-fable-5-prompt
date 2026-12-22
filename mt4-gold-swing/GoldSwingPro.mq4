@@ -135,6 +135,7 @@ void OnDeinit(const int reason)
 //+------------------------------------------------------------------+
 void OnTick()
   {
+   PollButtons();
    ManageTrades();
 
    if(Time[0] != g_lastBar)
@@ -176,7 +177,28 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(id != CHARTEVENT_OBJECT_CLICK) return;
    if(StringFind(sparam, pfx) != 0)  return;
    if(ObjectGetInteger(0, sparam, OBJPROP_TYPE) != OBJ_BUTTON) return;
+   HandleClick(sparam);
+  }
 
+//+------------------------------------------------------------------+
+//| Strategy Tester (visual mode): OnChartEvent is never called      |
+//| there, so pressed buttons are detected by reading their state.   |
+//+------------------------------------------------------------------+
+void PollButtons()
+  {
+   if(!IsTesting() || !IsVisualMode()) return;
+   string clicked = "";
+   for(int i = ObjectsTotal(0, -1, OBJ_BUTTON) - 1; i >= 0; i--)
+     {
+      string n = ObjectName(0, i, -1, OBJ_BUTTON);
+      if(StringFind(n, pfx) != 0) continue;
+      if(ObjectGetInteger(0, n, OBJPROP_STATE) != 0) { clicked = n; break; }
+     }
+   if(clicked != "") HandleClick(clicked);
+  }
+
+void HandleClick(const string sparam)
+  {
    ObjectSetInteger(0, sparam, OBJPROP_STATE, false);
    double step = MathMax(MarketInfo(Symbol(), MODE_LOTSTEP), 0.01);
 
@@ -331,7 +353,7 @@ void ManualOpen(int type)
    if(g_tpUSD > 0) tp = (type == OP_BUY) ? entry + g_tpUSD : entry - g_tpUSD;
    double lot = CalcLot(g_slUSD);
 
-   if(ConfirmActions)
+   if(ConfirmActions && !IsTesting())
      {
       string q = StringFormat("%s %.2f lot %s\nSL: %s   TP: %s", (type == OP_BUY ? "BUY" : "SELL"), lot, Symbol(),
                               PriceStr(sl), PriceStr(tp));
@@ -344,7 +366,7 @@ void ManualOpen(int type)
 
 void ManualClose(int filter, string question)
   {
-   if(ConfirmActions && MessageBox(question, "GoldSwingPro", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+   if(ConfirmActions && !IsTesting() && MessageBox(question, "GoldSwingPro", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
    int n = CloseOrders(filter);
    g_status = "Closed " + IntegerToString(n) + " trade(s)";
   }
