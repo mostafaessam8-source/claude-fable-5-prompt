@@ -72,19 +72,19 @@ enum ENUM_ENTRY_LEVEL
 //--- inputs
 input string          _s0 = "===== ENTRY LEVELS (chart timeframe) =====";
 input ENUM_ENTRY_LEVEL EntryLevelMode  = LEVEL_RANGE;    // Where Buy Stop / Sell Stop are placed
-input int             BreakoutBars     = 6;             // Range: number of closed bars
+input int             BreakoutBars     = 20;             // Range: number of closed bars
 input int             SwingStrength    = 3;              // Swing: bars on each side of a swing
 input int             SwingLookback    = 200;            // Swing: bars to search
-input double          BreakoutBuffer_USD = 0.10;         // Extra distance beyond the level ($ price)
+input double          BreakoutBuffer_USD = 0.30;         // Extra distance beyond the level ($ price)
 input bool            AddOnBreakoutStart = true;         // Add-on orders on breakout levels when EA is first loaded
 input bool            ShowBreakoutLines = true;          // Draw the breakout levels on the chart
 
 input string          _s1 = "===== LOT =====";
 input double          BaseLot          = 0.03;           // Base lot (first order) - editable on panel
-input bool            AutoLotStart     = false;          // AUTO LOT state when EA is first loaded
+input bool            AutoLotStart     = true;          // AUTO LOT state when EA is first loaded
 input double          AutoLotMoney     = 1000;           // Auto lot: for every this much balance...
 input double          AutoLotPerMoney  = 0.01;           // ...the base lot grows by this much
-input ENUM_LOT_MODE   LotMode          = LOT_DECREASE;   // Add-on lot calculation
+input ENUM_LOT_MODE   LotMode          = LOT_FIXED;   // Add-on lot calculation
 input double          LotFactor        = 1.5;            // Factor for decreasing / increasing lots
 input int             MaxPositions     = 4;              // Max positions per side (first + add-ons)
 
@@ -101,44 +101,44 @@ input string          _s2 = "===== DISTANCE MODE =====";
 input ENUM_DIST_MODE  DistanceMode     = DIST_USD;       // Which distance set below is used
 
 input string          _s3 = "===== DISTANCES: PRICE DOLLARS =====";
-input double          Entry_USD        = 0.50;           // Buy/Sell Stop distance from price
-input double          AddStep_USD      = 0.60;           // Distance between add-on orders
+input double          Entry_USD        = 1.50;           // Buy/Sell Stop distance from price
+input double          AddStep_USD      = 2.00;           // Distance between add-on orders
 input double          SL_USD           = 0.50;           // Stop-loss distance of each order
-input double          TrailStart_USD   = 0;           // Net profit that starts the trailing (0 = as soon as the spread is covered)
-input double          TrailDist_USD    = 0.30;           // Unified trailing distance
-input double          OppDist_USD      = 0.60;           // Opposite order distance behind price
-input double          TrailStep_USD    = 0.05;           // Minimum move before modifying
+input double          TrailStart_USD   = 2.00;           // Net profit that starts the trailing (0 = as soon as the spread is covered)
+input double          TrailDist_USD    = 2.50;           // Unified trailing distance
+input double          OppDist_USD      = 2.00;           // Opposite order distance behind price
+input double          TrailStep_USD    = 0.30;           // Minimum move before modifying
 
 input string          _s4 = "===== DISTANCES: POINTS (3-digit gold) =====";
-input double          Entry_Pts        = 500;           // Buy/Sell Stop distance from price
-input double          AddStep_Pts      = 600;           // Distance between add-on orders
+input double          Entry_Pts        = 1500;           // Buy/Sell Stop distance from price
+input double          AddStep_Pts      = 2000;           // Distance between add-on orders
 input double          SL_Pts           = 500;            // Stop-loss distance of each order
-input double          TrailStart_Pts   = 0;           // Net profit that starts the trailing (0 = as soon as the spread is covered)
-input double          TrailDist_Pts    = 300;           // Unified trailing distance
-input double          OppDist_Pts      = 600;           // Opposite order distance behind price
-input double          TrailStep_Pts    = 50;            // Minimum move before modifying
+input double          TrailStart_Pts   = 2000;           // Net profit that starts the trailing (0 = as soon as the spread is covered)
+input double          TrailDist_Pts    = 2500;           // Unified trailing distance
+input double          OppDist_Pts      = 2000;           // Opposite order distance behind price
+input double          TrailStep_Pts    = 300;            // Minimum move before modifying
 
 input string          _s5 = "===== DISTANCES: ATR MULTIPLIERS =====";
-input ENUM_TIMEFRAMES ATR_Timeframe    = PERIOD_M5;     // ATR timeframe
+input ENUM_TIMEFRAMES ATR_Timeframe    = PERIOD_M15;     // ATR timeframe
 input int             ATR_Period       = 14;             // ATR period
-input double          Entry_ATR        = 0.30;           // Buy/Sell Stop distance from price
-input double          AddStep_ATR      = 0.40;           // Distance between add-on orders
-input double          SL_ATR           = 0.50;           // Stop-loss distance of each order
-input double          TrailStart_ATR   = 0;           // Net profit that starts the trailing (0 = as soon as the spread is covered)
-input double          TrailDist_ATR    = 0.20;           // Unified trailing distance
-input double          OppDist_ATR      = 0.40;           // Opposite order distance behind price
-input double          TrailStep_ATR    = 0.03;           // Minimum move before modifying
+input double          Entry_ATR        = 0.50;           // Buy/Sell Stop distance from price
+input double          AddStep_ATR      = 0.80;           // Distance between add-on orders
+input double          SL_ATR           = 1.20;           // Stop-loss distance of each order
+input double          TrailStart_ATR   = 0.80;           // Net profit that starts the trailing (0 = as soon as the spread is covered)
+input double          TrailDist_ATR    = 1.00;           // Unified trailing distance
+input double          OppDist_ATR      = 0.80;           // Opposite order distance behind price
+input double          TrailStep_ATR    = 0.10;           // Minimum move before modifying
 
 input string          _s6 = "===== CYCLE =====";
 input bool            UseOppositeOrder = true;           // Keep a trailing opposite stop order
 input bool            AutoRestartStart = true;          // AUTO-RESTART state when EA is first loaded
-input bool            StartOnLoad      = false;          // Start a cycle on load (use for backtests)
+input bool            StartOnLoad      = true;          // Start a cycle on load (use for backtests)
 input double          CycleProfitUSD   = 0;              // Close everything at this floating profit (0 = off)
 
 input string          _s7 = "===== PROTECTION =====";
 input double          DailyLossLimit   = 0;              // Stop for the day at this loss in money (0 = off)
 input double          DailyProfitTarget = 0;             // Stop for the day at this profit in money (0 = off)
-input double          MaxSpreadUSD     = 0.30;           // Max spread for placing new orders ($ price)
+input double          MaxSpreadUSD     = 0.60;           // Max spread for placing new orders ($ price)
 
 input string          _s8 = "===== GENERAL =====";
 input int             Slippage         = 50;             // Slippage (points)
