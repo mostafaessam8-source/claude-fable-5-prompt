@@ -76,6 +76,7 @@ input int             BreakoutBars     = 6;             // Range: number of clos
 input int             SwingStrength    = 3;              // Swing: bars on each side of a swing
 input int             SwingLookback    = 200;            // Swing: bars to search
 input double          BreakoutBuffer_USD = 0.10;         // Extra distance beyond the level ($ price)
+input bool            AddOnBreakoutStart = true;         // Add-on orders on breakout levels when EA is first loaded
 input bool            ShowBreakoutLines = true;          // Draw the breakout levels on the chart
 
 input string          _s1 = "===== LOT =====";
@@ -150,6 +151,7 @@ input int             PanelY           = 22;             // Panel Y
 bool     g_inited      = false;
 bool     g_running     = false;   // a cycle is allowed to place orders
 bool     g_autoRestart = false;
+bool     g_addBreakout = true;    // add-on orders: true = breakout level, false = Step distance
 bool     g_autoLot     = false;   // base lot follows the balance
 bool     g_hadPos      = false;   // this cycle already had a filled position
 double   g_lot         = 0.03;
@@ -199,6 +201,7 @@ void SaveState()
    GlobalVariableSet(GV("auto"), g_autoRestart ? 1 : 0);
    GlobalVariableSet(GV("lot"),  g_lot);
    GlobalVariableSet(GV("alot"), g_autoLot ? 1 : 0);
+   GlobalVariableSet(GV("addbo"), g_addBreakout ? 1 : 0);
    for(int i = 0; i < 7; i++) GlobalVariableSet(GV("d" + IntegerToString(i)), g_d[i]);
    GlobalVariableSet(GV("buf"), g_buf);
    GlobalVariableSet(GV("slm"), g_slMoney);
@@ -251,6 +254,7 @@ int OnInit()
       g_lot         = NormLot(BaseLot);
       g_autoRestart = AutoRestartStart;
       g_autoLot     = AutoLotStart;
+      g_addBreakout = AddOnBreakoutStart;
       g_running     = false;
       // restore the panel state after a terminal restart
       if(!IsTesting() && GlobalVariableCheck(GV("lot")))
@@ -259,6 +263,7 @@ int OnInit()
          g_autoRestart = (GlobalVariableGet(GV("auto")) > 0.5);
          g_lot         = NormLot(GlobalVariableGet(GV("lot")));
          if(GlobalVariableCheck(GV("alot"))) g_autoLot = (GlobalVariableGet(GV("alot")) > 0.5);
+         if(GlobalVariableCheck(GV("addbo"))) g_addBreakout = (GlobalVariableGet(GV("addbo")) > 0.5);
          // panel distances are restored only if the inputs are still the ones they were edited from
          if(GlobalVariableCheck(GV("sig")) && MathAbs(GlobalVariableGet(GV("sig")) - g_sig) < 0.0000001)
            {
@@ -371,6 +376,15 @@ void HandleClick(const string sparam)
       g_status = "Stopped - pending orders removed, open trades keep their SL";
      }
    else if(sparam == pfx + "BtnAuto")  g_autoRestart = !g_autoRestart;
+   else if(sparam == pfx + "BtnAddM")
+     {
+      g_addBreakout = !g_addBreakout;
+      // waiting add-on orders are re-placed by the new rule on the next tick
+      if(nB > 0) DeletePendings(OP_BUY);
+      if(nS > 0) DeletePendings(OP_SELL);
+      if(g_addBreakout && EntryLevelMode == LEVEL_DISTANCE)
+         g_status = "Breakout add-ons need EntryLevelMode = Range or Swing - using Step";
+     }
    else if(sparam == pfx + "BtnALot")  { g_autoLot = !g_autoLot; SyncEdits(); }
    else if(sparam == pfx + "BtnLotM" || sparam == pfx + "BtnLotP")
      {
@@ -701,14 +715,22 @@ void ManagePending(int side)
       //--- add-on role
       if(n >= MaxPositions) { if(ticket > 0) DeleteTicket(ticket); return; }
       double want = LotFor(n);
+      double st = Dist(D_STEP), md = MinDist();
+      // Step rule: a fixed distance beyond the newest position.
+      // Breakout rule: the next chart level, but never closer than Step to the newest position.
+      bool   onLevel = (g_addBreakout && g_lvOK);
+      double p = buy ? hiB + st : loS - st;
+      if(onLevel) p = buy ? MathMax(p, g_up) : MathMin(p, g_dn);
       if(ticket > 0)
         {
-         if(MathAbs(lot - want) > 0.00001) DeleteTicket(ticket);   // wrong size: replaced next tick
-         return;                                                    // add-on orders do not move
+         if(MathAbs(lot - want) > 0.00001) { DeleteTicket(ticket); return; }   // wrong size: replaced next tick
+         // Step orders stay where they are; breakout orders follow their level
+         bool room = buy ? (p >= Ask + md) : (p <= Bid - md);
+         if(onLevel && room && MathAbs(price - p) > Dist(D_TSTEP)) ModifyPending(ticket, p);
+         return;
         }
       if(Ask - Bid > MaxSpreadUSD) return;
-      double st = Dist(D_STEP), md = MinDist();
-      double p  = buy ? MathMax(hiB + st, Ask + md) : MathMin(loS - st, Bid - md);
+      p = buy ? MathMax(p, Ask + md) : MathMin(p, Bid - md);
       PlacePending(buy ? OP_BUYSTOP : OP_SELLSTOP, p, want);
       return;
      }
@@ -1103,7 +1125,7 @@ void BuildPanel()
    ObjectsDeleteAll(0, pfx);
    int x = PanelX, y = PanelY, w = PANEL_W;
    int hPos   = 30 + MAX_ROWS * 17;
-   int hTotal = 30 + 70 + 62 + 160 + 48 + 54 + 108 + hPos + 6;
+   int hTotal = 30 + 70 + 62 + 188 + 48 + 54 + 108 + hPos + 6;
    Rect(pfx + "P_Bg", x, y, w, hTotal, C_BG, C_BORDER);
 
    //--- header
@@ -1136,7 +1158,7 @@ void BuildPanel()
    y += 62;
 
    //--- lot + distances
-   Rect(pfx + "P_SecL", x + 6, y, w - 12, 156, C_SECTION, C_BORDER);
+   Rect(pfx + "P_SecL", x + 6, y, w - 12, 184, C_SECTION, C_BORDER);
    Lbl(pfx + "P_LLot", "Base lot", x + 14, y + 12, C_DIM, 8, "Arial");
    Btn(pfx + "BtnLotM", "-", x + 70, y + 8, 22, 22, C_BTN, clrWhite, 10);
    Edt(pfx + "EdLot", "", x + 94, y + 8, 62, 22);
@@ -1161,7 +1183,8 @@ void BuildPanel()
       Lbl(pfx + "P_EdL" + IntegerToString(f), cap[f], cx, cy + 4, C_DIM, 8, "Arial");
       Edt(pfx + "EdD" + IntegerToString(f), "", cx + 52, cy, 56, 22);
      }
-   y += 160;
+   Btn(pfx + "BtnAddM", "ADD-ON ORDERS: STEP", x + 14, y + 156, 344, 22, C_BTN, clrWhite, 8);
+   y += 188;
 
    //--- market buttons
    Btn(pfx + "BtnBuy",  "BUY NOW",  x + 6,   y + 4, 178, 36, C_GREEN, clrWhite, 12);
@@ -1266,6 +1289,11 @@ void RefreshPanel()
    if(DistanceMode == DIST_ATR)    unit = "ATR x";
    SetTxt(pfx + "P_EdCap", "EDIT: DISTANCES IN " + unit + (StopLossMode == SL_BY_MONEY ?
           StringFormat("  |  SL = MONEY PER %.0f BALANCE", SLMoneyPer) : ""), C_GOLD);
+
+   bool addLv = (g_addBreakout && g_lvOK);
+   ObjectSetString(0, pfx + "BtnAddM", OBJPROP_TEXT,
+                   addLv ? "ADD-ON ORDERS: BREAKOUT LEVEL (min Step)" : "ADD-ON ORDERS: STEP DISTANCE");
+   ObjectSetInteger(0, pfx + "BtnAddM", OBJPROP_BGCOLOR, addLv ? C_BLUE : C_BTN);
 
    //--- baskets
    SetTxt(pfx + "P_BkB1", StringFormat("BUY  basket  %d pos  %.2f lot  P/L %s", nB, lotsB, MoneyStr(pnlB)),
