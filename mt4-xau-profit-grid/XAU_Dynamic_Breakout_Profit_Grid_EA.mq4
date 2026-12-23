@@ -658,11 +658,12 @@ void ManageBasketTrailing()
 void UpdateStochastic()
   {
    g_stBuy = true; g_stSell = true;
+   // filter off: no indicator is loaded or calculated at all
+   if(!EnableStochasticFilter || StochasticMode == ST_DISABLED) return;
    g_k1 = iStochastic(Symbol(), 0, KPeriod, DPeriod, Slowing, MODE_SMA, 0, MODE_MAIN,   1);
    g_d1 = iStochastic(Symbol(), 0, KPeriod, DPeriod, Slowing, MODE_SMA, 0, MODE_SIGNAL, 1);
    g_k2 = iStochastic(Symbol(), 0, KPeriod, DPeriod, Slowing, MODE_SMA, 0, MODE_MAIN,   2);
    g_d2 = iStochastic(Symbol(), 0, KPeriod, DPeriod, Slowing, MODE_SMA, 0, MODE_SIGNAL, 2);
-   if(!EnableStochasticFilter || StochasticMode == ST_DISABLED) return;
 
    if(StochasticMode == ST_CROSS)
      {
@@ -1280,9 +1281,9 @@ void RefreshPanel()
      }
    Row(17, tr, C_TEXT);
 
-   string st = StringFormat("%.1f / %.1f", g_k1, g_d1);
-   if(!EnableStochasticFilter || StochasticMode == ST_DISABLED) st += "   filter OFF";
-   else st += "   allows: " + (g_stBuy ? "BUY " : "") + (g_stSell ? "SELL" : "") + ((!g_stBuy && !g_stSell) ? "none" : "");
+   string st = "OFF (no indicators used)";
+   if(EnableStochasticFilter && StochasticMode != ST_DISABLED)
+      st = StringFormat("%.1f / %.1f", g_k1, g_d1) + "   allows: " + (g_stBuy ? "BUY " : "") + (g_stSell ? "SELL" : "") + ((!g_stBuy && !g_stSell) ? "none" : "");
    Row(18, st, C_TEXT);
 
    Row(19, g_sessionTxt, (g_sessionOK ? C_TEXT : C_GOLD));
