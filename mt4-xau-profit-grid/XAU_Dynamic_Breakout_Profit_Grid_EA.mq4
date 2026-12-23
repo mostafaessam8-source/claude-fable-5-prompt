@@ -30,7 +30,7 @@
 #define C_BTN       C'46,56,78'
 
 #define PANEL_W     380
-#define ROWS        20
+#define ROWS        21
 #define ROW_H       15
 #define SD_BUY      0
 #define SD_SELL     1
@@ -309,7 +309,7 @@ bool Retryable(int e)
 
 void LogError(string what, int e)
   {
-   g_lastError = what + ": " + ErrText(e);
+   g_lastError = TimeToString(TimeCurrent(), TIME_MINUTES) + " " + what + ": " + ErrText(e);
    Print("XAU Grid EA | ", what, " failed | error ", e, " (", ErrText(e), ")");
   }
 
@@ -1006,11 +1006,21 @@ void Engine()
    if(g_emergency)       g_status = "EMERGENCY STOP - press START";
    else if(locked)       g_status = "LOCKED: " + g_lockReason;
    else if(!g_trading)   g_status = "PAUSED - positions still managed";
+   else if(!IsTesting() && !IsTradeAllowed() && !IsTradeContextBusy())
+                         g_status = "AutoTrading is OFF - enable it in MT4";
    else if(!g_sessionOK) g_status = "Waiting: " + g_sessionTxt;
    else if(!marginOK)    g_status = "Waiting: margin level too low";
    else if(cooldown)     g_status = "Cooldown after a loss";
    else if(!softOK)      g_status = "Waiting: spread too high";
    else                  g_status = "TRADING";
+
+   // every change of state is written to the Experts / Journal tab
+   static string lastStatus = "";
+   if(g_status != lastStatus)
+     {
+      Print("XAU Grid EA | status: ", g_status);
+      lastStatus = g_status;
+     }
 
    //--- 6. orders
    ManagePending(SD_BUY,  hardOK, softOK);
@@ -1191,7 +1201,7 @@ void BuildPanel()
    string caps[ROWS] = {"Status", "Risk protection", "Balance", "Equity", "Floating P/L", "Daily realized",
                         "Drawdown now / max", "Spread", "Direction", "BUY positions", "SELL positions",
                         "BUY basket P/L", "SELL basket P/L", "Total lots", "Pending orders", "Next grid entry",
-                        "Break-even", "Trailing", "Stochastic K / D", "Session"
+                        "Break-even", "Trailing", "Stochastic K / D", "Session", "Last error"
                        };
    for(int i = 0; i < ROWS; i++)
      {
@@ -1287,6 +1297,7 @@ void RefreshPanel()
    Row(18, st, C_TEXT);
 
    Row(19, g_sessionTxt, (g_sessionOK ? C_TEXT : C_GOLD));
+   Row(20, (g_lastError == "" ? "-" : StringSubstr(g_lastError, 0, 44)), (g_lastError == "" ? C_DIM : C_GOLD));
 
    ObjectSetInteger(0, pfx + "BtnStart", OBJPROP_BGCOLOR, (g_trading && !g_emergency ? C_GREEN : C_BTN));
    ObjectSetInteger(0, pfx + "BtnPause", OBJPROP_BGCOLOR, (!g_trading && !g_emergency ? C_GOLD : C_BTN));
