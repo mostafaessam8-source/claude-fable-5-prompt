@@ -1,0 +1,85 @@
+_g1====== GENERAL =====
+MagicNumber=357701
+DistanceMode=0
+TradingMode=0
+StartTradingOnLoad=true
+Slippage=50
+MaxRetries=3
+RetryDelayMs=300
+_g2====== INITIAL PENDING ORDERS =====
+InitialLot=0.01
+BuyStopDistance=0.40
+SellStopDistance=0.40
+InitialStopLoss=0.50
+TakeProfit=0.00
+_g3====== DYNAMIC PENDING ORDERS =====
+EnableDynamicPendingOrders=true
+PendingOrderDistance=0.40
+PendingModifyStep=0.05
+MinimumModificationIntervalMs=500
+_g4====== PROFIT GRID / PYRAMIDING =====
+GridStep=0.40
+MaxBuyPositions=3
+MaxSellPositions=3
+RequireProfitableBasket=true
+RequirePreviousPositionProtected=true
+RequireAllPreviousPositionsProtected=true
+_g5====== LOT MANAGEMENT =====
+LotMode=0
+FixedGridLot=0.01
+LotIncrement=0.01
+RiskPercent=0.50
+MaximumLot=0.03
+_g6====== BREAK-EVEN =====
+EnableBreakEven=true
+BreakEvenTrigger=0.25
+BreakEvenOffset=0.05
+IncludeCommissionAndSwap=true
+_g7====== TRAILING STOP =====
+EnableTrailingStop=true
+TrailingMode=0
+TrailingStart=0.30
+TrailingDistance=0.20
+TrailingStep=0.05
+ATRPeriod=14
+ATRMultiplier=1.5
+BasketTrailStartMoney=3.00
+BasketLockPercent=60.0
+_g8====== STOCHASTIC FILTER =====
+EnableStochasticFilter=false
+StochasticMode=1
+KPeriod=5
+DPeriod=3
+Slowing=3
+OverboughtLevel=80
+OversoldLevel=20
+_g9====== RISK MANAGEMENT =====
+MaxSpreadPrice=0.15
+MaxTotalPositions=3
+MaxTotalLots=0.05
+MaxEquityDrawdownPercent=3.0
+MaxDailyLossPercent=1.0
+DailyProfitTargetPercent=1.5
+MinimumMarginLevelPercent=300
+MaxConsecutiveLosses=4
+CooldownAfterLossSeconds=60
+ProtectionMode=0
+ResetLocksOnNewDay=true
+_g10====== TRADING SESSIONS =====
+SessionMode=0
+ServerGMTOffset=0
+CustomStartHour=8
+CustomStartMinute=0
+CustomEndHour=20
+CustomEndMinute=0
+FridayCloseProtection=true
+FridayCloseHour=21
+FridayClosePositions=false
+EnableNewsBlackout=false
+NewsTimes=
+NewsMinutesBefore=15
+NewsMinutesAfter=15
+_g11====== DASHBOARD =====
+ShowDashboard=true
+PanelX=10
+PanelY=22
