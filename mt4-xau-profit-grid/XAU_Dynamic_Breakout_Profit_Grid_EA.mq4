@@ -30,7 +30,7 @@
 #define C_BTN       C'46,56,78'
 
 #define PANEL_W     380
-#define ROWS        21
+#define ROWS        32
 #define ROW_H       15
 #define SD_BUY      0
 #define SD_SELL     1
@@ -231,6 +231,16 @@ double   g_k1 = 0, g_d1 = 0, g_k2 = 0, g_d2 = 0;
 bool     g_stBuy = true, g_stSell = true;
 string   g_sessionTxt = "";
 bool     g_sessionOK  = true;
+
+//--- today's closed-trade diagnosis (filled by UpdateHistory)
+int      d_trades = 0, d_wins = 0, d_losses = 0;
+double   d_winSum = 0, d_lossSum = 0;            // money
+int      d_slN = 0, d_beN = 0, d_trN = 0, d_otN = 0;
+double   d_slSum = 0, d_beSum = 0, d_trSum = 0, d_otSum = 0;
+double   d_lossLife = 0;                         // seconds, summed over losing trades
+int      d_fastLoss = 0;                         // losers closed within 60 seconds
+double   d_slipSum = 0;                          // price, summed over full stop-loss exits
+double   d_costs = 0;                            // commission + swap today
 
 double   g_rangeUnit = 0;         // adaptive distance unit (average candle range)
 
@@ -798,6 +808,11 @@ void UpdateHistory()
    int      cons = 0;
    bool     streakDone = false;
    datetime lastLoss = 0;
+   d_trades = 0; d_wins = 0; d_losses = 0; d_winSum = 0; d_lossSum = 0;
+   d_slN = 0; d_beN = 0; d_trN = 0; d_otN = 0; d_slSum = 0; d_beSum = 0; d_trSum = 0; d_otSum = 0;
+   d_lossLife = 0; d_fastLoss = 0; d_slipSum = 0; d_costs = 0;
+   double slTol  = MathMax(5.0 * (Ask - Bid), 50 * Point);
+   double beEdge = Dst(BreakEvenOffset) + Dst(TrailingStep);
 
    for(int i = total - 1; i >= 0; i--)
      {
@@ -806,7 +821,36 @@ void UpdateHistory()
       if(OrderType() != OP_BUY && OrderType() != OP_SELL) continue;
       datetime ct = OrderCloseTime();
       double   p  = OrderProfit() + OrderSwap() + OrderCommission();
-      if(ct >= dayStart) daily += p;
+      if(ct >= dayStart)
+        {
+         daily += p;
+         bool   hb  = (OrderType() == OP_BUY);
+         double hop = OrderOpenPrice(), hcp = OrderClosePrice(), hsl = OrderStopLoss();
+         d_trades++;
+         d_costs += OrderSwap() + OrderCommission();
+         if(p >= 0) { d_wins++; d_winSum += p; }
+         else
+           {
+            d_losses++; d_lossSum += p;
+            int life = (int)(ct - OrderOpenTime());
+            d_lossLife += life;
+            if(life <= 60) d_fastLoss++;
+           }
+         // how was it closed?
+         bool atSL = (StringFind(OrderComment(), "[sl]") >= 0) || (hsl > 0 && MathAbs(hcp - hsl) <= slTol);
+         if(!atSL) { d_otN++; d_otSum += p; }
+         else
+           {
+            double lock = hb ? hsl - hop : hop - hsl;      // > 0: the stop was already in profit
+            if(lock < -Point * 0.5)
+              {
+               d_slN++; d_slSum += p;
+               d_slipSum += hb ? hsl - hcp : hcp - hsl;    // > 0: filled worse than the stop
+              }
+            else if(lock <= beEdge + slTol) { d_beN++; d_beSum += p; }
+            else                             { d_trN++; d_trSum += p; }
+           }
+        }
       if(!streakDone)
         {
          if(ct <= g_lossResetTime) streakDone = true;
@@ -1235,13 +1279,17 @@ void BuildPanel()
    string caps[ROWS] = {"Status", "Risk protection", "Balance", "Equity", "Floating P/L", "Daily realized",
                         "Drawdown now / max", "Spread", "Direction", "BUY positions", "SELL positions",
                         "BUY basket P/L", "SELL basket P/L", "Total lots", "Pending orders", "Next grid entry",
-                        "Break-even", "Trailing", "Stochastic K / D", "Session", "Last error"
+                        "Break-even", "Trailing", "Stochastic K / D", "Session", "Last error",
+                        "TODAY'S CLOSED TRADES", "Trades  win / loss", "Avg win / avg loss", "Win rate needed",
+                        "Full stop-loss hits", "Break-even exits", "Trailing exits", "Other closes",
+                        "Losing trade life", "SL slippage / costs", "Main loss cause"
                        };
    for(int i = 0; i < ROWS; i++)
      {
       Lbl(pfx + "C" + IntegerToString(i), caps[i], x + 10,  y + 6 + i * ROW_H, C_DIM,  8, "Arial");
       Lbl(pfx + "V" + IntegerToString(i), "",      x + 128, y + 6 + i * ROW_H, C_TEXT, 8, "Arial Bold");
      }
+   ObjectSetInteger(0, pfx + "C21", OBJPROP_COLOR, C_GOLD);
    y += hRows;
 
    Btn(pfx + "BtnStart",     "START TRADING",     x + 8,   y + 4,  180, 26, C_GREEN, clrWhite, 9);
@@ -1333,6 +1381,46 @@ void RefreshPanel()
 
    Row(19, g_sessionTxt, (g_sessionOK ? C_TEXT : C_GOLD));
    Row(20, (g_lastError == "" ? "-" : StringSubstr(g_lastError, 0, 44)), (g_lastError == "" ? C_DIM : C_GOLD));
+
+   //--- today's diagnosis
+   Row(21, "", C_GOLD);
+   if(d_trades == 0)
+     {
+      for(int r = 22; r <= 31; r++) Row(r, "-", C_DIM);
+      Row(31, "no closed trades today", C_DIM);
+     }
+   else
+     {
+      double winRate = 100.0 * d_wins / d_trades;
+      double avgWin  = (d_wins > 0)   ? d_winSum / d_wins : 0;
+      double avgLoss = (d_losses > 0) ? -d_lossSum / d_losses : 0;
+      double need    = (avgWin + avgLoss > 0) ? 100.0 * avgLoss / (avgWin + avgLoss) : 0;
+      double net     = d_winSum + d_lossSum;
+      Row(22, StringFormat("%d:  %d W / %d L  (%.0f%% wins)", d_trades, d_wins, d_losses, winRate), C_TEXT);
+      Row(23, StringFormat("+%.2f / -%.2f", avgWin, avgLoss), (avgWin >= avgLoss ? C_GREEN : C_RED));
+      Row(24, StringFormat("%.0f%% needed, have %.0f%%", need, winRate), (winRate >= need ? C_GREEN : C_RED));
+      Row(25, StringFormat("%d   (%s)", d_slN, MoneyStr(d_slSum)), (d_slN > 0 ? C_RED : C_TEXT));
+      Row(26, StringFormat("%d   (%s)", d_beN, MoneyStr(d_beSum)), C_TEXT);
+      Row(27, StringFormat("%d   (%s)", d_trN, MoneyStr(d_trSum)), (d_trN > 0 ? C_GREEN : C_TEXT));
+      Row(28, StringFormat("%d   (%s)", d_otN, MoneyStr(d_otSum)), C_TEXT);
+      Row(29, (d_losses > 0 ? StringFormat("avg %.0f sec,  %d under 1 min", d_lossLife / d_losses, d_fastLoss) : "-"), C_TEXT);
+      Row(30, StringFormat("%s / %s", (d_slN > 0 ? DoubleToString(d_slipSum / d_slN, Digits) : "-"), MoneyStr(d_costs)), C_TEXT);
+
+      string cause = "none - day is positive";
+      color  cClr  = C_GREEN;
+      if(net < 0)
+        {
+         cClr = C_RED;
+         if(d_trades < 5)                                   { cause = "too few trades to judge"; cClr = C_GOLD; }
+         else if(d_losses > 0 && d_fastLoss * 2 >= d_losses) cause = "whipsaw: stops hit in under 1 min";
+         else if(-d_costs >= 0.3 * (-net))                   cause = "costs: commission / swap";
+         else if(d_slN > 0 && d_slipSum / d_slN > 0.2 * Dst(InitialStopLoss)) cause = "slippage on stop-loss fills";
+         else if((d_beN + d_trN) * 2 >= d_trades)            cause = "wins too small vs losses";
+         else if(d_otN * 2 >= d_trades)                      cause = "closed by reverse / buttons / limits";
+         else                                                cause = "too many full stop-loss hits";
+        }
+      Row(31, cause, cClr);
+     }
 
    ObjectSetInteger(0, pfx + "BtnStart", OBJPROP_BGCOLOR, (g_trading && !g_emergency ? C_GREEN : C_BTN));
    ObjectSetInteger(0, pfx + "BtnPause", OBJPROP_BGCOLOR, (!g_trading && !g_emergency ? C_GOLD : C_BTN));
