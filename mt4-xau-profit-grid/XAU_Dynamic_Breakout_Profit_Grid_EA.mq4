@@ -153,7 +153,7 @@ input int               MaxTotalPositions           = 10;           // Max open 
 input double            MaxTotalLots                = 0.30;         // Max total open lots
 input double            MaxEquityDrawdownPercent    = 15.0;         // Hard stop: equity drawdown % (0 = off)
 input double            MaxDailyLossPercent         = 0.0;          // Hard stop: daily loss % (0 = off)
-input double            DailyProfitTargetPercent    = 3.0;          // Stop for the day at this profit % (0 = off)
+input double            DailyProfitTargetPercent    = 100.0;       // Daily profit target % (0 = off) - editable on the dashboard
 input double            MinimumMarginLevelPercent   = 300;          // No entries below this margin level (0 = off)
 input int               MaxConsecutiveLosses        = 0;            // Stop after this many losses in a row (0 = off)
 input int               CooldownAfterLossSeconds    = 0;           // Pause after a losing trade (seconds)
@@ -243,6 +243,7 @@ double   d_slipSum = 0;                          // price, summed over full stop
 datetime g_diagFrom = 0;                         // diagnosis counts trades closed after this time
 double   d_costs = 0;                            // commission + swap today
 
+double   g_dpt = 0;                // daily profit target % in use (dashboard value)
 double   g_rangeUnit = 0;         // adaptive distance unit (average candle range)
 
 string   pfx = "XDG_";
@@ -915,7 +916,7 @@ bool RiskCheck()
      { SetLock(2, StringFormat("Equity drawdown %.2f%%", g_ddNow), true); return true; }
    if(MaxDailyLossPercent > 0 && dayPct <= -MaxDailyLossPercent)
      { SetLock(1, StringFormat("Daily loss %.2f%%", dayPct), true); return true; }
-   if(DailyProfitTargetPercent > 0 && dayPct >= DailyProfitTargetPercent)
+   if(g_dpt > 0 && dayPct >= g_dpt)
      { SetLock(1, StringFormat("Daily profit target %.2f%%", dayPct), true); return true; }
    if(MaxConsecutiveLosses > 0 && g_consLosses >= MaxConsecutiveLosses)
      { SetLock(2, IntegerToString(g_consLosses) + " consecutive losses", false); return true; }
@@ -1122,6 +1123,8 @@ void SaveState()
    GlobalVariableSet(GV("ddmax"),   g_ddMax);
    GlobalVariableSet(GV("lossrst"), (double)g_lossResetTime);
    GlobalVariableSet(GV("diagfrom"), (double)g_diagFrom);
+   GlobalVariableSet(GV("dpt"),     g_dpt);
+   GlobalVariableSet(GV("dptin"),   DailyProfitTargetPercent);
    GlobalVariableSet(GV("bpk0"),    g_basketPeak[0]);
    GlobalVariableSet(GV("bpk1"),    g_basketPeak[1]);
   }
@@ -1129,6 +1132,11 @@ void SaveState()
 void LoadState()
   {
    g_trading    = StartTradingOnLoad;
+   g_dpt        = DailyProfitTargetPercent;
+   // the dashboard value is kept until the input itself is changed in the settings window
+   if(!IsTesting() && GlobalVariableCheck(GV("dpt")) && GlobalVariableCheck(GV("dptin")) &&
+      MathAbs(GlobalVariableGet(GV("dptin")) - DailyProfitTargetPercent) < 0.0001)
+      g_dpt = GlobalVariableGet(GV("dpt"));
    g_peakEquity = AccountEquity();
    if(IsTesting() || !GlobalVariableCheck(GV("trading"))) return;
    g_trading       = (GlobalVariableGet(GV("trading")) > 0.5);
@@ -1202,6 +1210,11 @@ void OnTimer()
 
 void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
   {
+   if(id == CHARTEVENT_OBJECT_ENDEDIT && sparam == pfx + "EdDPT")
+     {
+      SetDailyTarget(StringToDouble(ObjectGetString(0, sparam, OBJPROP_TEXT)));
+      return;
+     }
    if(id != CHARTEVENT_OBJECT_CLICK) return;
    if(StringFind(sparam, pfx) != 0)  return;
    if(ObjectGetInteger(0, sparam, OBJPROP_TYPE) != OBJ_BUTTON) return;
@@ -1220,6 +1233,19 @@ void PollButtons()
       if(ObjectGetInteger(0, n, OBJPROP_STATE) != 0) { clicked = n; break; }
      }
    if(clicked != "") HandleClick(clicked);
+  }
+
+// new daily profit target from the dashboard (0 = off)
+void SetDailyTarget(double v)
+  {
+   if(v < 0) v = 0;
+   if(v > 100000) v = 100000;
+   g_dpt = NormalizeDouble(v, 2);
+   if(g_lock == 1) ClearLock();   // checked again with the new value on the next tick
+   SaveState();
+   ObjectSetString(0, pfx + "EdDPT", OBJPROP_TEXT, DoubleToString(g_dpt, 1));
+   Print("XAU Grid EA | daily profit target set to ", DoubleToString(g_dpt, 2), "%");
+   ChartRedraw();
   }
 
 void HandleClick(const string name)
@@ -1251,6 +1277,8 @@ void HandleClick(const string name)
       DeleteSidePendings(-1);
       Print("XAU Grid EA | DELETE PENDING pressed - new entries paused");
      }
+   else if(name == pfx + "BtnDptUp")   SetDailyTarget(g_dpt + (g_dpt >= 10 ? 5 : 1));
+   else if(name == pfx + "BtnDptDn")   SetDailyTarget(g_dpt - (g_dpt > 10 ? 5 : 1));
    else if(name == pfx + "BtnDiag")
      {
       // start the diagnosis from now, e.g. after the settings were changed
@@ -1303,6 +1331,12 @@ void BuildPanel()
       Lbl(pfx + "V" + IntegerToString(i), "",      x + 128, y + 6 + i * ROW_H, C_TEXT, 8, "Arial Bold");
      }
    ObjectSetInteger(0, pfx + "C21", OBJPROP_COLOR, C_GOLD);
+   // daily profit target: type a value (live chart) or use - / + (also works in the tester)
+   int ty = y + 4 + 5 * ROW_H;
+   Lbl(pfx + "DptCap", "target %", x + 222, ty + 2, C_DIM, 8, "Arial");
+   Edt(pfx + "EdDPT", DoubleToString(g_dpt, 1), x + 272, ty, 56, 15);
+   Btn(pfx + "BtnDptDn", "-", x + 331, ty, 20, 15, C_BTN, clrWhite, 8);
+   Btn(pfx + "BtnDptUp", "+", x + 353, ty, 20, 15, C_BTN, clrWhite, 8);
    Btn(pfx + "BtnDiag", "RESET STATS", x + 282, y + 5 + 21 * ROW_H, 90, 15, C_BTN, C_GOLD, 7);
    y += hRows;
 
@@ -1472,6 +1506,27 @@ void Lbl(string n, string text, int x, int y, color clr, int size, string font)
    ObjectSetString(0, n, OBJPROP_TEXT, (text == "" ? " " : text));
    ObjectSetInteger(0, n, OBJPROP_SELECTABLE, false);
    ObjectSetInteger(0, n, OBJPROP_HIDDEN, true);
+  }
+
+void Edt(string n, string text, int x, int y, int w, int h)
+  {
+   if(ObjectFind(0, n) < 0) ObjectCreate(0, n, OBJ_EDIT, 0, 0, 0);
+   ObjectSetInteger(0, n, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+   ObjectSetInteger(0, n, OBJPROP_XDISTANCE, x);
+   ObjectSetInteger(0, n, OBJPROP_YDISTANCE, y);
+   ObjectSetInteger(0, n, OBJPROP_XSIZE, w);
+   ObjectSetInteger(0, n, OBJPROP_YSIZE, h);
+   ObjectSetString(0, n, OBJPROP_TEXT, text);
+   ObjectSetString(0, n, OBJPROP_FONT, "Arial Bold");
+   ObjectSetInteger(0, n, OBJPROP_FONTSIZE, 8);
+   ObjectSetInteger(0, n, OBJPROP_ALIGN, ALIGN_CENTER);
+   ObjectSetInteger(0, n, OBJPROP_COLOR, clrWhite);
+   ObjectSetInteger(0, n, OBJPROP_BGCOLOR, C_SECTION);
+   ObjectSetInteger(0, n, OBJPROP_BORDER_COLOR, C_BORDER);
+   ObjectSetInteger(0, n, OBJPROP_READONLY, false);
+   ObjectSetInteger(0, n, OBJPROP_SELECTABLE, false);
+   ObjectSetInteger(0, n, OBJPROP_HIDDEN, true);
+   ObjectSetInteger(0, n, OBJPROP_ZORDER, 10);
   }
 
 void Btn(string n, string text, int x, int y, int w, int h, color bg, color txt, int size)
