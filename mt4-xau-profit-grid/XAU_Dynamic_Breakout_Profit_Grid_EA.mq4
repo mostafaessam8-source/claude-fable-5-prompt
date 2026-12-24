@@ -889,7 +889,7 @@ double NextGridPrice(int sd)
   }
 
 // hardOK: user, risk and session allow entries. softOK: spread is acceptable now.
-void ManagePending(int sd, bool hardOK, bool softOK)
+void ManagePending(int sd, bool hardOK, bool softOK, bool cooldown)
   {
    bool   buy  = (sd == SD_BUY);
    int    opp  = 1 - sd;
@@ -933,6 +933,9 @@ void ManagePending(int sd, bool hardOK, bool softOK)
    double lot = LotFor(0);
    if(S[sd].pend == 0)
      {
+      // cooldown after a loss only delays a NEW first entry; existing orders and
+      // the grid of a winning basket are left alone
+      if(cooldown) return;
       if(!softOK || !LimitsOK(lot) || !MarginOK(buy ? OP_BUY : OP_SELL, lot)) return;
       double p = buy ? Ask + Dst(BuyStopDistance) : Bid - Dst(SellStopDistance);
       SendPending(type, p, lot, "XDG entry");
@@ -1003,7 +1006,7 @@ void Engine()
 
    bool marginOK = MarginLevelOK();
    bool cooldown = InCooldown();
-   bool hardOK   = g_trading && !g_emergency && !locked && g_sessionOK && marginOK && !cooldown;
+   bool hardOK   = g_trading && !g_emergency && !locked && g_sessionOK && marginOK;
    bool softOK   = SpreadOK();
 
    //--- 5. status text
@@ -1014,7 +1017,7 @@ void Engine()
                          g_status = "AutoTrading is OFF - enable it in MT4";
    else if(!g_sessionOK) g_status = "Waiting: " + g_sessionTxt;
    else if(!marginOK)    g_status = "Waiting: margin level too low";
-   else if(cooldown)     g_status = "Cooldown after a loss";
+   else if(cooldown)     g_status = "TRADING - cooldown for new entries";
    else if(!softOK)      g_status = "Waiting: spread too high";
    else                  g_status = "TRADING";
 
@@ -1027,8 +1030,8 @@ void Engine()
      }
 
    //--- 6. orders
-   ManagePending(SD_BUY,  hardOK, softOK);
-   ManagePending(SD_SELL, hardOK, softOK);
+   ManagePending(SD_BUY,  hardOK, softOK, cooldown);
+   ManagePending(SD_SELL, hardOK, softOK, cooldown);
   }
 
 //+------------------------------------------------------------------+
