@@ -6,6 +6,7 @@ StartTradingOnLoad=true
 Slippage=50
 MaxRetries=3
 RetryDelayMs=300
+TesterCommissionPerLot=7.0
 _g2====== INITIAL PENDING ORDERS =====
 InitialLot=0.01
 BuyStopDistance=0.40

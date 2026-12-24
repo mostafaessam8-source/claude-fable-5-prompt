@@ -93,6 +93,8 @@ input int               Slippage                    = 50;           // Slippage 
 input int               MaxRetries                  = 3;            // Retry attempts per trade request
 input int               RetryDelayMs                = 300;          // Delay between retries (ms)
 
+input double            TesterCommissionPerLot      = 7.0;          // Backtest only: round-trip commission per 1.00 lot
+
 input string            _g2 = "===== INITIAL PENDING ORDERS =====";
 input double            InitialLot                  = 0.03;         // Lot of the first order
 input double            BuyStopDistance             = 1.00;        // Buy Stop distance above Ask
@@ -1191,6 +1193,28 @@ void OnDeinit(const int reason)
    SaveState();
    ObjectsDeleteAll(0, pfx);
    ChartRedraw();
+  }
+
+// Strategy Tester: MT4 does not charge commission in backtests, so the real cost is
+// subtracted here. The value is printed in the Journal and shown as "OnTester result"
+// in the optimization table, where the results can be sorted by it.
+double OnTester()
+  {
+   double net = 0, lots = 0;
+   int    trades = 0;
+   for(int i = OrdersHistoryTotal() - 1; i >= 0; i--)
+     {
+      if(!OrderSelect(i, SELECT_BY_POS, MODE_HISTORY) || !IsMine()) continue;
+      if(OrderType() != OP_BUY && OrderType() != OP_SELL) continue;
+      net  += OrderProfit() + OrderSwap() + OrderCommission();
+      lots += OrderLots();
+      trades++;
+     }
+   double commission = lots * TesterCommissionPerLot;
+   Print("XAU Grid EA | backtest: ", trades, " trades, ", DoubleToString(lots, 2), " lots, net ",
+         DoubleToString(net, 2), ", estimated commission ", DoubleToString(commission, 2),
+         ", net after commission ", DoubleToString(net - commission, 2));
+   return NormalizeDouble(net - commission, 2);
   }
 
 void OnTick()
