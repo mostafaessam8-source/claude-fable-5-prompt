@@ -47,6 +47,13 @@ ATRPeriod=14
 ATRMultiplier=1.5
 BasketTrailStartMoney=3.00
 BasketLockPercent=60.0
+_g7b====== TREND FILTER (EMA + ADX) =====
+EnableTrendFilter=true
+TrendTimeframe=15
+TrendMAPeriod=50
+EnableADXFilter=true
+ADXPeriod=14
+ADXMinimum=20.0
 _g8====== STOCHASTIC FILTER =====
 EnableStochasticFilter=false
 StochasticMode=1

@@ -140,6 +140,14 @@ input double            ATRMultiplier               = 1.5;          // ATR mode:
 input double            BasketTrailStartMoney       = 3.00;         // Basket mode: profit that arms it (money)
 input double            BasketLockPercent           = 60.0;         // Basket mode: % of peak profit to lock
 
+input string            _g7b = "===== TREND FILTER (EMA + ADX) =====";
+input bool              EnableTrendFilter           = true;         // First entries only in the trend direction
+input ENUM_TIMEFRAMES   TrendTimeframe              = PERIOD_M15;   // Timeframe of the filter
+input int               TrendMAPeriod               = 50;           // EMA period (direction)
+input bool              EnableADXFilter             = true;         // Also require a strong trend (ADX)
+input int               ADXPeriod                   = 14;           // ADX period
+input double            ADXMinimum                  = 20.0;         // No first entries below this ADX
+
 input string            _g8 = "===== STOCHASTIC FILTER =====";
 input bool              EnableStochasticFilter      = false;        // Enable the filter
 input ENUM_STOCH_MODE   StochasticMode              = ST_CROSS;     // Filter mode
@@ -231,6 +239,8 @@ uint     g_modBlockUntil  = 0;    // after a failed SL modification (ms)
 int      g_newsMin[];             // news times as minutes of the day
 double   g_k1 = 0, g_d1 = 0, g_k2 = 0, g_d2 = 0;
 bool     g_stBuy = true, g_stSell = true;
+bool     g_trBuy = true, g_trSell = true;   // trend filter result
+string   g_trendTxt = "OFF";
 string   g_sessionTxt = "";
 bool     g_sessionOK  = true;
 
@@ -698,6 +708,32 @@ void ManageBasketTrailing()
 //+------------------------------------------------------------------+
 //| FILTERS: STOCHASTIC, SESSIONS, NEWS                              |
 //+------------------------------------------------------------------+
+// Trend filter on closed candles of TrendTimeframe:
+//   direction - price above a rising EMA allows BUY, below a falling EMA allows SELL
+//   strength  - ADX must be at least ADXMinimum, otherwise the market is ranging
+// It only blocks the FIRST order of a direction; grid orders of a winning basket and
+// all open positions are managed as usual.
+void UpdateTrendFilter()
+  {
+   g_trBuy = true; g_trSell = true; g_trendTxt = "OFF";
+   if(!EnableTrendFilter) return;
+   double ma1 = iMA(Symbol(), TrendTimeframe, TrendMAPeriod, 0, MODE_EMA, PRICE_CLOSE, 1);
+   double ma4 = iMA(Symbol(), TrendTimeframe, TrendMAPeriod, 0, MODE_EMA, PRICE_CLOSE, 4);
+   if(ma1 <= 0 || ma4 <= 0) { g_trendTxt = "waiting for history"; g_trBuy = false; g_trSell = false; return; }
+   bool up   = (Bid > ma1 && ma1 > ma4);
+   bool down = (Bid < ma1 && ma1 < ma4);
+   g_trBuy  = up;
+   g_trSell = down;
+   g_trendTxt = up ? "UP" : (down ? "DOWN" : "no trend");
+   if(EnableADXFilter)
+     {
+      double adx = iADX(Symbol(), TrendTimeframe, ADXPeriod, PRICE_CLOSE, MODE_MAIN, 1);
+      g_trendTxt += StringFormat("  ADX %.0f", adx);
+      if(adx < ADXMinimum) { g_trBuy = false; g_trSell = false; g_trendTxt += " (weak)"; }
+     }
+   g_trendTxt += g_trBuy ? " -> BUY only" : (g_trSell ? " -> SELL only" : " -> no entry");
+  }
+
 void UpdateStochastic()
   {
    g_stBuy = true; g_stSell = true;
@@ -999,7 +1035,7 @@ void ManagePending(int sd, bool hardOK, bool softOK, bool cooldown)
      }
 
    //--- this direction is empty: initial / opposite breakout order
-   bool allowed = hardOK && (buy ? g_stBuy : g_stSell);
+   bool allowed = hardOK && (buy ? g_stBuy : g_stSell) && (buy ? g_trBuy : g_trSell);
    if(S[opp].n > 0 && TradingMode == TM_SINGLE) allowed = false;   // single direction only
    if(!allowed)
      {
@@ -1072,6 +1108,7 @@ void Engine()
      }
 
    //--- 4. filters
+   UpdateTrendFilter();
    UpdateStochastic();
    UpdateSession();
    if(!g_sessionOK && FridayClosePositions && FridayCloseProtection && DayOfWeek() == 5 &&
@@ -1180,6 +1217,7 @@ int OnInit()
    ParseNewsTimes();
    UpdateRangeUnit();
    Scan();
+   UpdateTrendFilter();
    UpdateStochastic();
    UpdateSession();
    if(ShowDashboard) { BuildPanel(); RefreshPanel(); }
@@ -1344,7 +1382,7 @@ void BuildPanel()
    string caps[ROWS] = {"Status", "Risk protection", "Balance", "Equity", "Floating P/L", "Daily realized",
                         "Drawdown now / max", "Spread", "Direction", "BUY positions", "SELL positions",
                         "BUY basket P/L", "SELL basket P/L", "Total lots", "Pending orders", "Next grid entry",
-                        "Break-even", "Trailing", "Stochastic K / D", "Session", "Last error",
+                        "Break-even", "Trailing", "Entry filter", "Session", "Last error",
                         "TODAY'S TRADES", "Trades  win / loss", "Avg win / avg loss", "Win rate needed",
                         "Full stop-loss hits", "Break-even exits", "Trailing exits", "Other closes",
                         "Losing trade life", "SL slippage / costs", "Main loss cause"
@@ -1446,9 +1484,9 @@ void RefreshPanel()
      }
    Row(17, tr, C_TEXT);
 
-   string st = "OFF (no indicators used)";
+   string st = EnableTrendFilter ? "trend " + g_trendTxt : "OFF (no indicators used)";
    if(EnableStochasticFilter && StochasticMode != ST_DISABLED)
-      st = StringFormat("%.1f / %.1f", g_k1, g_d1) + "   allows: " + (g_stBuy ? "BUY " : "") + (g_stSell ? "SELL" : "") + ((!g_stBuy && !g_stSell) ? "none" : "");
+      st = (EnableTrendFilter ? g_trendTxt + " | " : "") + "stoch " + StringFormat("%.1f / %.1f", g_k1, g_d1) + "   allows: " + (g_stBuy ? "BUY " : "") + (g_stSell ? "SELL" : "") + ((!g_stBuy && !g_stSell) ? "none" : "");
    Row(18, st, C_TEXT);
 
    Row(19, g_sessionTxt, (g_sessionOK ? C_TEXT : C_GOLD));
