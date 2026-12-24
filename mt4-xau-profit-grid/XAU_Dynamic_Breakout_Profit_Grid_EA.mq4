@@ -1293,7 +1293,7 @@ void BuildPanel()
                         "Drawdown now / max", "Spread", "Direction", "BUY positions", "SELL positions",
                         "BUY basket P/L", "SELL basket P/L", "Total lots", "Pending orders", "Next grid entry",
                         "Break-even", "Trailing", "Stochastic K / D", "Session", "Last error",
-                        "TODAY'S CLOSED TRADES", "Trades  win / loss", "Avg win / avg loss", "Win rate needed",
+                        "TODAY'S TRADES", "Trades  win / loss", "Avg win / avg loss", "Win rate needed",
                         "Full stop-loss hits", "Break-even exits", "Trailing exits", "Other closes",
                         "Losing trade life", "SL slippage / costs", "Main loss cause"
                        };
@@ -1425,7 +1425,7 @@ void RefreshPanel()
       if(net < 0)
         {
          cClr = C_RED;
-         if(d_trades < 5)                                   { cause = "too few trades to judge"; cClr = C_GOLD; }
+         if(d_trades < 10)                                  { cause = "too few trades to judge"; cClr = C_GOLD; }
          else if(d_losses > 0 && d_fastLoss * 2 >= d_losses) cause = "whipsaw: stops hit in under 1 min";
          else if(-d_costs >= 0.3 * (-net))                   cause = "costs: commission / swap";
          else if(d_slN > 0 && d_slipSum / d_slN > 0.2 * Dst(InitialStopLoss)) cause = "slippage on stop-loss fills";
