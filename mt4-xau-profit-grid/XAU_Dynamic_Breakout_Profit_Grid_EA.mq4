@@ -1058,14 +1058,13 @@ void LoadState()
    if(IsTesting() || !GlobalVariableCheck(GV("trading"))) return;
    g_trading       = (GlobalVariableGet(GV("trading")) > 0.5);
    g_emergency     = (GlobalVariableGet(GV("emerg")) > 0.5);
-   g_lock          = (int)GlobalVariableGet(GV("lock"));
-   g_lockDay       = (int)GlobalVariableGet(GV("lockday"));
+   // locks are not restored: the limits that are enabled NOW are checked again on the
+   // first tick from the account history, so a limit that was switched off cannot stay locked
    g_peakEquity    = MathMax(GlobalVariableGet(GV("peak")), AccountEquity());
    g_ddMax         = GlobalVariableGet(GV("ddmax"));
    g_lossResetTime = (datetime)(long)GlobalVariableGet(GV("lossrst"));
    g_basketPeak[0] = GlobalVariableGet(GV("bpk0"));
    g_basketPeak[1] = GlobalVariableGet(GV("bpk1"));
-   if(g_lock != 0) g_lockReason = "restored after restart";
   }
 
 //+------------------------------------------------------------------+
@@ -1154,8 +1153,9 @@ void HandleClick(const string name)
      {
       g_emergency = false;
       g_trading   = true;
-      // START clears drawdown / loss-streak locks; daily limits stay until the next day
-      if(g_lock == 2) ClearLock();
+      // START clears every lock; a limit that is still enabled and still exceeded
+      // locks again on the next tick
+      if(g_lock != 0) ClearLock();
       Print("XAU Grid EA | START pressed");
      }
    else if(name == pfx + "BtnPause")
@@ -1248,7 +1248,7 @@ void RefreshPanel()
 
    string risk = "OK";
    color  riskClr = C_GREEN;
-   if(g_lock != 0) { risk = g_lockReason + (g_lock == 1 ? " (until tomorrow)" : " (press START)"); riskClr = C_RED; }
+   if(g_lock != 0) { risk = g_lockReason + (g_lock == 1 ? " (until tomorrow or START)" : " (press START)"); riskClr = C_RED; }
    else if(MaxConsecutiveLosses > 0 && g_consLosses > 0)
      { risk = "OK - loss streak " + IntegerToString(g_consLosses) + "/" + IntegerToString(MaxConsecutiveLosses); riskClr = C_GOLD; }
    Row(1, risk, riskClr);
