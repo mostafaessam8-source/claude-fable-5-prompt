@@ -125,7 +125,7 @@
 | `MaxTotalPositions` | `10` | Max open positions (both sides) |
 | `MaxTotalLots` | `0.30` | Max total open lots |
 | `MaxEquityDrawdownPercent` | `15.0` | Hard stop: equity drawdown % (0 = off) |
-| `MaxDailyLossPercent` | `5.0` | Hard stop: daily loss % (0 = off) |
+| `MaxDailyLossPercent` | `0.0` | Hard stop: daily loss % (0 = off) |
 | `DailyProfitTargetPercent` | `3.0` | Stop for the day at this profit % (0 = off) |
 | `MinimumMarginLevelPercent` | `300` | No entries below this margin level (0 = off) |
 | `MaxConsecutiveLosses` | `0` | Stop after this many losses in a row (0 = off) |
@@ -170,7 +170,7 @@
 | مسافة الأوامر / خطوة التعزيز | 0.40 | 0.30 | 0.25 |
 | التريلنج (بداية / مسافة) | 0.30 / 0.20 | 0.30 / 0.15 | 0.25 / 0.12 |
 | حد الدروداون | 3% | 15% | 8% |
-| حد الخسارة اليومي | 1% | 5% | 4% |
+| حد الخسارة اليومي | مقفول | مقفول | مقفول |
 | الهدف اليومي | 1.5% | 3% | 6% |
 | خسائر متتالية | 4 | مقفول | 8 |
 

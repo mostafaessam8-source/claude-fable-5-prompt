@@ -150,7 +150,7 @@ input double            MaxSpreadPrice              = 0.20;         // Max sprea
 input int               MaxTotalPositions           = 10;           // Max open positions (both sides)
 input double            MaxTotalLots                = 0.30;         // Max total open lots
 input double            MaxEquityDrawdownPercent    = 15.0;         // Hard stop: equity drawdown % (0 = off)
-input double            MaxDailyLossPercent         = 5.0;          // Hard stop: daily loss % (0 = off)
+input double            MaxDailyLossPercent         = 0.0;          // Hard stop: daily loss % (0 = off)
 input double            DailyProfitTargetPercent    = 3.0;          // Stop for the day at this profit % (0 = off)
 input double            MinimumMarginLevelPercent   = 300;          // No entries below this margin level (0 = off)
 input int               MaxConsecutiveLosses        = 0;            // Stop after this many losses in a row (0 = off)
