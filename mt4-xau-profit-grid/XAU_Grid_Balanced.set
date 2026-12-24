@@ -57,12 +57,12 @@ _g9====== RISK MANAGEMENT =====
 MaxSpreadPrice=0.20
 MaxTotalPositions=10
 MaxTotalLots=0.30
-MaxEquityDrawdownPercent=5.0
-MaxDailyLossPercent=2.0
+MaxEquityDrawdownPercent=15.0
+MaxDailyLossPercent=5.0
 DailyProfitTargetPercent=3.0
 MinimumMarginLevelPercent=300
-MaxConsecutiveLosses=5
-CooldownAfterLossSeconds=30
+MaxConsecutiveLosses=0
+CooldownAfterLossSeconds=0
 ProtectionMode=0
 ResetLocksOnNewDay=true
 _g10====== TRADING SESSIONS =====

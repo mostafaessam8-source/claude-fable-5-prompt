@@ -149,12 +149,12 @@ input string            _g9 = "===== RISK MANAGEMENT =====";
 input double            MaxSpreadPrice              = 0.20;         // Max spread in gold price (0 = off)
 input int               MaxTotalPositions           = 10;           // Max open positions (both sides)
 input double            MaxTotalLots                = 0.30;         // Max total open lots
-input double            MaxEquityDrawdownPercent    = 5.0;          // Hard stop: equity drawdown % (0 = off)
-input double            MaxDailyLossPercent         = 2.0;          // Hard stop: daily loss % (0 = off)
+input double            MaxEquityDrawdownPercent    = 15.0;         // Hard stop: equity drawdown % (0 = off)
+input double            MaxDailyLossPercent         = 5.0;          // Hard stop: daily loss % (0 = off)
 input double            DailyProfitTargetPercent    = 3.0;          // Stop for the day at this profit % (0 = off)
 input double            MinimumMarginLevelPercent   = 300;          // No entries below this margin level (0 = off)
-input int               MaxConsecutiveLosses        = 5;            // Stop after this many losses in a row (0 = off)
-input int               CooldownAfterLossSeconds    = 30;           // Pause after a losing trade (seconds)
+input int               MaxConsecutiveLosses        = 0;            // Stop after this many losses in a row (0 = off)
+input int               CooldownAfterLossSeconds    = 0;           // Pause after a losing trade (seconds)
 input ENUM_PROTECT_MODE ProtectionMode              = PR_CLOSE_ALL; // Action when a hard limit is hit
 input bool              ResetLocksOnNewDay          = true;         // Drawdown / loss-streak locks reset next day
 

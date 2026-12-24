@@ -124,12 +124,12 @@
 | `MaxSpreadPrice` | `0.20` | Max spread in gold price (0 = off) |
 | `MaxTotalPositions` | `10` | Max open positions (both sides) |
 | `MaxTotalLots` | `0.30` | Max total open lots |
-| `MaxEquityDrawdownPercent` | `5.0` | Hard stop: equity drawdown % (0 = off) |
-| `MaxDailyLossPercent` | `2.0` | Hard stop: daily loss % (0 = off) |
+| `MaxEquityDrawdownPercent` | `15.0` | Hard stop: equity drawdown % (0 = off) |
+| `MaxDailyLossPercent` | `5.0` | Hard stop: daily loss % (0 = off) |
 | `DailyProfitTargetPercent` | `3.0` | Stop for the day at this profit % (0 = off) |
 | `MinimumMarginLevelPercent` | `300` | No entries below this margin level (0 = off) |
-| `MaxConsecutiveLosses` | `5` | Stop after this many losses in a row (0 = off) |
-| `CooldownAfterLossSeconds` | `30` | Pause after a losing trade (seconds) |
+| `MaxConsecutiveLosses` | `0` | Stop after this many losses in a row (0 = off) |
+| `CooldownAfterLossSeconds` | `0` | Pause after a losing trade (seconds) |
 | `ProtectionMode` | `PR_CLOSE_ALL` | Action when a hard limit is hit |
 | `ResetLocksOnNewDay` | `true` | Drawdown / loss-streak locks reset next day |
 
@@ -169,10 +169,10 @@
 | أقصى لوت إجمالي | 0.05 | 0.30 | 0.50 |
 | مسافة الأوامر / خطوة التعزيز | 0.40 | 0.30 | 0.25 |
 | التريلنج (بداية / مسافة) | 0.30 / 0.20 | 0.30 / 0.15 | 0.25 / 0.12 |
-| حد الدروداون | 3% | 5% | 8% |
-| حد الخسارة اليومي | 1% | 2% | 4% |
+| حد الدروداون | 3% | 15% | 8% |
+| حد الخسارة اليومي | 1% | 5% | 4% |
 | الهدف اليومي | 1.5% | 3% | 6% |
-| خسائر متتالية | 4 | 5 | 8 |
+| خسائر متتالية | 4 | مقفول | 8 |
 
 القيم دي نقطة بداية للتجربة، مش نتيجة باك تست. لو ملف الـ SET ما حمّلش قيم الـ true/false صح عندك، ظبطها بإيدك من نافذة الإعدادات.
 
