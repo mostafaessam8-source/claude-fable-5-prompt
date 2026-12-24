@@ -159,6 +159,10 @@
 | `PanelX` | `10` | Panel X |
 | `PanelY` | `22` | Panel Y |
 
+## الوضع المتكيف (الافتراضي)
+
+`DistanceMode = Adaptive`: كل المسافات مضاعفات لمتوسط مدى آخر `RangeBars` شمعة (High-Low) على فريم الشارت، من بيانات السعر مباشرة من غير مؤشر. مثلاً `InitialStopLoss = 1.50` يعني ستوب = 1.5 × متوسط مدى الشمعة. القيمة الحالية للوحدة بتظهر في سطر Spread في الداشبورد (`unit`). ملف Balanced على الوضع ده مع `TradingMode = Single` ولوت بنسبة مخاطرة 0.5%. ملفي Conservative و Aggressive لسه على وضع السعر الثابت. الجداول تحت بتاعة ملفات SET مكتوبة لوضع السعر الثابت.
+
 ## 3. ملفات الـ SET
 
 | | Conservative | Balanced | Aggressive |

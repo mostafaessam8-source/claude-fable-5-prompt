@@ -1,46 +1,47 @@
 _g1====== GENERAL =====
 MagicNumber=357701
-DistanceMode=0
-TradingMode=2
+DistanceMode=2
+RangeBars=20
+TradingMode=0
 StartTradingOnLoad=true
 Slippage=50
 MaxRetries=3
 RetryDelayMs=300
 _g2====== INITIAL PENDING ORDERS =====
 InitialLot=0.03
-BuyStopDistance=0.30
-SellStopDistance=0.30
-InitialStopLoss=0.50
+BuyStopDistance=1.00
+SellStopDistance=1.00
+InitialStopLoss=1.50
 TakeProfit=0.00
 _g3====== DYNAMIC PENDING ORDERS =====
 EnableDynamicPendingOrders=true
-PendingOrderDistance=0.30
-PendingModifyStep=0.05
+PendingOrderDistance=1.00
+PendingModifyStep=0.20
 MinimumModificationIntervalMs=500
 _g4====== PROFIT GRID / PYRAMIDING =====
-GridStep=0.30
+GridStep=1.50
 MaxBuyPositions=5
 MaxSellPositions=5
 RequireProfitableBasket=true
 RequirePreviousPositionProtected=true
 RequireAllPreviousPositionsProtected=false
 _g5====== LOT MANAGEMENT =====
-LotMode=0
+LotMode=2
 FixedGridLot=0.03
 LotIncrement=0.01
 RiskPercent=0.50
 MaximumLot=0.10
 _g6====== BREAK-EVEN =====
 EnableBreakEven=true
-BreakEvenTrigger=0.20
-BreakEvenOffset=0.05
+BreakEvenTrigger=1.00
+BreakEvenOffset=0.10
 IncludeCommissionAndSwap=true
 _g7====== TRAILING STOP =====
 EnableTrailingStop=true
 TrailingMode=0
-TrailingStart=0.30
-TrailingDistance=0.15
-TrailingStep=0.05
+TrailingStart=1.50
+TrailingDistance=1.00
+TrailingStep=0.20
 ATRPeriod=14
 ATRMultiplier=1.5
 BasketTrailStartMoney=3.00

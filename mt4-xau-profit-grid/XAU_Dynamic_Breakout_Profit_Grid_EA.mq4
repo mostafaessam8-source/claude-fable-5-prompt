@@ -39,7 +39,8 @@
 enum ENUM_DIST_MODE
   {
    DIST_PRICE  = 0,  // Absolute gold price distance (0.30 = $0.30)
-   DIST_POINTS = 1   // Broker points (300 = $0.30 on 3-digit gold)
+   DIST_POINTS = 1,  // Broker points (300 = $0.30 on 3-digit gold)
+   DIST_RANGE  = 2   // Adaptive: multiples of the average candle range
   };
 enum ENUM_LOT_MODE
   {
@@ -84,8 +85,9 @@ enum ENUM_SESSION
 //--- inputs
 input string            _g1 = "===== GENERAL =====";
 input int               MagicNumber                 = 357701;       // Magic number
-input ENUM_DIST_MODE    DistanceMode                = DIST_PRICE;   // Unit of ALL distance inputs
-input ENUM_TRADE_MODE   TradingMode                 = TM_HEDGE;     // Direction / reversal mode
+input ENUM_DIST_MODE    DistanceMode                = DIST_RANGE;   // Unit of ALL distance inputs
+input int               RangeBars                   = 20;           // Adaptive mode: candles averaged
+input ENUM_TRADE_MODE   TradingMode                 = TM_SINGLE;   // Direction / reversal mode
 input bool              StartTradingOnLoad          = true;         // Start trading when the EA is loaded
 input int               Slippage                    = 50;           // Slippage (broker points)
 input int               MaxRetries                  = 3;            // Retry attempts per trade request
@@ -93,19 +95,19 @@ input int               RetryDelayMs                = 300;          // Delay bet
 
 input string            _g2 = "===== INITIAL PENDING ORDERS =====";
 input double            InitialLot                  = 0.03;         // Lot of the first order
-input double            BuyStopDistance             = 0.30;         // Buy Stop distance above Ask
-input double            SellStopDistance            = 0.30;         // Sell Stop distance below Bid
-input double            InitialStopLoss             = 0.50;         // Stop loss distance
+input double            BuyStopDistance             = 1.00;        // Buy Stop distance above Ask
+input double            SellStopDistance            = 1.00;        // Sell Stop distance below Bid
+input double            InitialStopLoss             = 1.50;        // Stop loss distance
 input double            TakeProfit                  = 0.00;         // Take profit distance (0 = off)
 
 input string            _g3 = "===== DYNAMIC PENDING ORDERS =====";
 input bool              EnableDynamicPendingOrders  = true;         // Pending orders chase the market
-input double            PendingOrderDistance        = 0.30;         // Distance kept while chasing
-input double            PendingModifyStep           = 0.05;         // Minimum move before modifying
+input double            PendingOrderDistance        = 1.00;        // Distance kept while chasing
+input double            PendingModifyStep           = 0.20;        // Minimum move before modifying
 input int               MinimumModificationIntervalMs = 500;        // Minimum time between modifications (ms)
 
 input string            _g4 = "===== PROFIT GRID / PYRAMIDING =====";
-input double            GridStep                    = 0.30;         // Distance between grid entries
+input double            GridStep                    = 1.50;        // Distance between grid entries
 input int               MaxBuyPositions             = 5;            // Max BUY positions
 input int               MaxSellPositions            = 5;            // Max SELL positions
 input bool              RequireProfitableBasket     = true;         // Add only when the basket is in profit
@@ -113,7 +115,7 @@ input bool              RequirePreviousPositionProtected = true;    // Newest po
 input bool              RequireAllPreviousPositionsProtected = false; // ALL positions must be at break-even
 
 input string            _g5 = "===== LOT MANAGEMENT =====";
-input ENUM_LOT_MODE     LotMode                     = LOT_FIXED;    // Lot sizing mode
+input ENUM_LOT_MODE     LotMode                     = LOT_RISK;    // Lot sizing mode
 input double            FixedGridLot                = 0.03;         // Fixed mode: lot of grid orders
 input double            LotIncrement                = 0.01;         // Linear mode: added per grid level
 input double            RiskPercent                 = 0.50;         // Risk mode: % of balance per order
@@ -121,16 +123,16 @@ input double            MaximumLot                  = 0.10;         // Maximum l
 
 input string            _g6 = "===== BREAK-EVEN =====";
 input bool              EnableBreakEven             = true;         // Enable break-even
-input double            BreakEvenTrigger            = 0.20;         // Profit distance that triggers it
-input double            BreakEvenOffset             = 0.05;         // Profit locked beyond the entry
+input double            BreakEvenTrigger            = 1.00;        // Profit distance that triggers it
+input double            BreakEvenOffset             = 0.10;        // Profit locked beyond the entry
 input bool              IncludeCommissionAndSwap    = true;         // Add commission and swap to the level
 
 input string            _g7 = "===== TRAILING STOP =====";
 input bool              EnableTrailingStop          = true;         // Enable trailing stop
 input ENUM_TRAIL_MODE   TrailingMode                = TRAIL_FIXED;  // Trailing mode
-input double            TrailingStart               = 0.30;         // Profit distance that starts trailing
-input double            TrailingDistance            = 0.15;         // Fixed mode: distance behind price
-input double            TrailingStep                = 0.05;         // Minimum improvement per modification
+input double            TrailingStart               = 1.50;        // Profit distance that starts trailing
+input double            TrailingDistance            = 1.00;        // Fixed mode: distance behind price
+input double            TrailingStep                = 0.20;        // Minimum improvement per modification
 input int               ATRPeriod                   = 14;           // ATR mode: period (chart timeframe)
 input double            ATRMultiplier               = 1.5;          // ATR mode: multiplier
 input double            BasketTrailStartMoney       = 3.00;         // Basket mode: profit that arms it (money)
@@ -230,6 +232,8 @@ bool     g_stBuy = true, g_stSell = true;
 string   g_sessionTxt = "";
 bool     g_sessionOK  = true;
 
+double   g_rangeUnit = 0;         // adaptive distance unit (average candle range)
+
 string   pfx = "XDG_";
 
 //+------------------------------------------------------------------+
@@ -242,7 +246,28 @@ string GV(string name)
   }
 
 // converts a distance input to price units
-double Dst(double v) { return (DistanceMode == DIST_POINTS) ? v * Point : v; }
+double Dst(double v)
+  {
+   if(DistanceMode == DIST_POINTS) return v * Point;
+   if(DistanceMode == DIST_RANGE)  return v * g_rangeUnit;
+   return v;
+  }
+
+// average High-Low of the last closed candles of the chart (plain price data, no indicator).
+// In adaptive mode every distance is a multiple of this value, so the EA widens its
+// orders and stops when gold is fast and tightens them when it is quiet.
+void UpdateRangeUnit()
+  {
+   static datetime lastBar = 0;
+   if(Time[0] == lastBar && g_rangeUnit > 0) return;
+   lastBar = Time[0];
+   int n = MathMin(MathMax(RangeBars, 1), Bars - 1);
+   double sum = 0;
+   for(int i = 1; i <= n; i++) sum += High[i] - Low[i];
+   double avg = (n > 0) ? sum / n : 0;
+   double floorV = MathMax(3.0 * (Ask - Bid), 20 * Point);   // never inside the spread noise
+   g_rangeUnit = MathMax(avg, floorV);
+  }
 
 // normalizes a price to the broker tick size
 double NP(double price)
@@ -972,6 +997,7 @@ void ManagePending(int sd, bool hardOK, bool softOK, bool cooldown)
 //+------------------------------------------------------------------+
 void Engine()
   {
+   UpdateRangeUnit();
    Scan();
 
    //--- 1. risk first
@@ -1092,6 +1118,7 @@ int OnInit()
             DoubleToString(GridStep, 2), "). Use 300 for $0.30 on 3-digit gold.");
 
    ParseNewsTimes();
+   UpdateRangeUnit();
    Scan();
    UpdateStochastic();
    UpdateSession();
@@ -1258,7 +1285,8 @@ void RefreshPanel()
    Row(4, MoneyStr(floating), (floating >= 0 ? C_GREEN : C_RED));
    Row(5, MoneyStr(g_dailyReal), (g_dailyReal >= 0 ? C_GREEN : C_RED));
    Row(6, StringFormat("%.2f%% / %.2f%%", g_ddNow, g_ddMax), (g_ddNow > 0.01 ? C_GOLD : C_TEXT));
-   Row(7, DoubleToString(spread, Digits) + StringFormat("  (%.0f pts)", spread / Point),
+   Row(7, DoubleToString(spread, Digits) + StringFormat("  (%.0f pts)", spread / Point) +
+       (DistanceMode == DIST_RANGE ? "   unit " + DoubleToString(g_rangeUnit, 2) : ""),
        (SpreadOK() ? C_TEXT : C_RED));
 
    string dir = "FLAT";
