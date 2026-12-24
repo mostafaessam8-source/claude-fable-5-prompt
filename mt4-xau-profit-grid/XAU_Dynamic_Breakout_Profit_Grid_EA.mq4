@@ -235,7 +235,11 @@ string   pfx = "XDG_";
 //+------------------------------------------------------------------+
 //| BASIC HELPERS                                                    |
 //+------------------------------------------------------------------+
-string GV(string name) { return "XDG_" + Symbol() + "_" + IntegerToString(MagicNumber) + "_" + name; }
+// saved state belongs to one account: a peak equity from another account must never be reused
+string GV(string name)
+  {
+   return "XDG_" + IntegerToString(AccountNumber()) + "_" + Symbol() + "_" + IntegerToString(MagicNumber) + "_" + name;
+  }
 
 // converts a distance input to price units
 double Dst(double v) { return (DistanceMode == DIST_POINTS) ? v * Point : v; }
