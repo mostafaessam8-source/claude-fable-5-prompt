@@ -240,6 +240,7 @@ double   d_slSum = 0, d_beSum = 0, d_trSum = 0, d_otSum = 0;
 double   d_lossLife = 0;                         // seconds, summed over losing trades
 int      d_fastLoss = 0;                         // losers closed within 60 seconds
 double   d_slipSum = 0;                          // price, summed over full stop-loss exits
+datetime g_diagFrom = 0;                         // diagnosis counts trades closed after this time
 double   d_costs = 0;                            // commission + swap today
 
 double   g_rangeUnit = 0;         // adaptive distance unit (average candle range)
@@ -824,6 +825,9 @@ void UpdateHistory()
       if(ct >= dayStart)
         {
          daily += p;
+        }
+      if(ct >= dayStart && ct >= g_diagFrom)
+        {
          bool   hb  = (OrderType() == OP_BUY);
          double hop = OrderOpenPrice(), hcp = OrderClosePrice(), hsl = OrderStopLoss();
          d_trades++;
@@ -1117,6 +1121,7 @@ void SaveState()
    GlobalVariableSet(GV("peak"),    g_peakEquity);
    GlobalVariableSet(GV("ddmax"),   g_ddMax);
    GlobalVariableSet(GV("lossrst"), (double)g_lossResetTime);
+   GlobalVariableSet(GV("diagfrom"), (double)g_diagFrom);
    GlobalVariableSet(GV("bpk0"),    g_basketPeak[0]);
    GlobalVariableSet(GV("bpk1"),    g_basketPeak[1]);
   }
@@ -1133,6 +1138,7 @@ void LoadState()
    g_peakEquity    = MathMax(GlobalVariableGet(GV("peak")), AccountEquity());
    g_ddMax         = GlobalVariableGet(GV("ddmax"));
    g_lossResetTime = (datetime)(long)GlobalVariableGet(GV("lossrst"));
+   if(GlobalVariableCheck(GV("diagfrom"))) g_diagFrom = (datetime)(long)GlobalVariableGet(GV("diagfrom"));
    g_basketPeak[0] = GlobalVariableGet(GV("bpk0"));
    g_basketPeak[1] = GlobalVariableGet(GV("bpk1"));
   }
@@ -1245,6 +1251,13 @@ void HandleClick(const string name)
       DeleteSidePendings(-1);
       Print("XAU Grid EA | DELETE PENDING pressed - new entries paused");
      }
+   else if(name == pfx + "BtnDiag")
+     {
+      // start the diagnosis from now, e.g. after the settings were changed
+      g_diagFrom  = TimeCurrent();
+      g_histTotal = -1;
+      UpdateHistory();
+     }
    else if(name == pfx + "BtnEmergency")
      {
       g_emergency = true;
@@ -1290,6 +1303,7 @@ void BuildPanel()
       Lbl(pfx + "V" + IntegerToString(i), "",      x + 128, y + 6 + i * ROW_H, C_TEXT, 8, "Arial Bold");
      }
    ObjectSetInteger(0, pfx + "C21", OBJPROP_COLOR, C_GOLD);
+   Btn(pfx + "BtnDiag", "RESET STATS", x + 282, y + 5 + 21 * ROW_H, 90, 15, C_BTN, C_GOLD, 7);
    y += hRows;
 
    Btn(pfx + "BtnStart",     "START TRADING",     x + 8,   y + 4,  180, 26, C_GREEN, clrWhite, 9);
@@ -1383,7 +1397,7 @@ void RefreshPanel()
    Row(20, (g_lastError == "" ? "-" : StringSubstr(g_lastError, 0, 44)), (g_lastError == "" ? C_DIM : C_GOLD));
 
    //--- today's diagnosis
-   Row(21, "", C_GOLD);
+   Row(21, (g_diagFrom > 0 ? "   since " + TimeToString(g_diagFrom, TIME_MINUTES) : "   since 00:00"), C_DIM);
    if(d_trades == 0)
      {
       for(int r = 22; r <= 31; r++) Row(r, "-", C_DIM);
