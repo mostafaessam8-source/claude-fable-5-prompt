@@ -93,6 +93,7 @@ input int             PanelStartHour       = 0;           // Start hour, server 
 input int             PanelEndHour         = 0;           // End hour
 input int             PanelSLPoints        = 0;           // Stop loss per order in points (0 = none)
 input double          PanelLot             = 0.01;        // Lot of Open Buy / Open Sell
+input bool            DrawLevels           = true;        // Lines for entries, targets and stop loss
 
 #define SD_BUY   0
 #define SD_SELL  1
@@ -111,6 +112,7 @@ string   pfx = "GDG_";
 int      g_cnt[2];
 double   g_lots[2], g_sumLP[2], g_pnl[2], g_lastLot[2], g_lastPrice[2];
 datetime g_lastTime[2];
+double   g_slPrice[2];             // stop loss nearest to the market per direction (0 = none)
 
 //--- panel / operating state
 bool     g_allow[2];
@@ -312,7 +314,7 @@ void Scan()
    for(int k = 0; k < 2; k++)
      {
       g_cnt[k] = 0; g_lots[k] = 0; g_sumLP[k] = 0; g_pnl[k] = 0;
-      g_lastLot[k] = 0; g_lastPrice[k] = 0; g_lastTime[k] = 0;
+      g_lastLot[k] = 0; g_lastPrice[k] = 0; g_lastTime[k] = 0; g_slPrice[k] = 0;
      }
    for(int i = OrdersTotal() - 1; i >= 0; i--)
      {
@@ -323,6 +325,12 @@ void Scan()
       g_lots[t]  += OrderLots();
       g_sumLP[t] += OrderLots() * OrderOpenPrice();
       g_pnl[t]   += OrderProfit() + OrderSwap() + OrderCommission();
+      double osl = OrderStopLoss();
+      if(osl > 0)
+        {
+         if(g_slPrice[t] == 0) g_slPrice[t] = osl;
+         else g_slPrice[t] = (t == OP_BUY) ? MathMax(g_slPrice[t], osl) : MathMin(g_slPrice[t], osl);
+        }
       if(OrderOpenTime() >= g_lastTime[t])
         {
          g_lastTime[t]  = OrderOpenTime();
@@ -454,6 +462,83 @@ void Strategy()
   }
 
 //+------------------------------------------------------------------+
+//| CHART LINES (also in the visual Strategy Tester)                 |
+//+------------------------------------------------------------------+
+// one horizontal line with a text label at the right; price 0 removes it
+void LevelLine(string id, double price, color clr, int style, string text)
+  {
+   string ln = pfx + "L_" + id, tx = pfx + "T_" + id;
+   if(price <= 0)
+     {
+      if(ObjectFind(0, ln) >= 0) ObjectDelete(0, ln);
+      if(ObjectFind(0, tx) >= 0) ObjectDelete(0, tx);
+      return;
+     }
+   if(ObjectFind(0, ln) < 0)
+     {
+      ObjectCreate(0, ln, OBJ_HLINE, 0, 0, price);
+      ObjectSetInteger(0, ln, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, ln, OBJPROP_HIDDEN, true);
+      ObjectSetInteger(0, ln, OBJPROP_BACK, true);
+     }
+   ObjectSetDouble(0, ln, OBJPROP_PRICE, price);
+   ObjectSetInteger(0, ln, OBJPROP_COLOR, clr);
+   ObjectSetInteger(0, ln, OBJPROP_STYLE, style);
+   ObjectSetInteger(0, ln, OBJPROP_WIDTH, (style == STYLE_SOLID ? 2 : 1));
+   ObjectSetString(0, ln, OBJPROP_TEXT, text);
+
+   datetime t = Time[0] + Period() * 60 * 4;
+   if(ObjectFind(0, tx) < 0)
+     {
+      ObjectCreate(0, tx, OBJ_TEXT, 0, t, price);
+      ObjectSetString(0, tx, OBJPROP_FONT, "Arial");
+      ObjectSetInteger(0, tx, OBJPROP_FONTSIZE, 8);
+      ObjectSetInteger(0, tx, OBJPROP_ANCHOR, ANCHOR_RIGHT_LOWER);
+      ObjectSetInteger(0, tx, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, tx, OBJPROP_HIDDEN, true);
+     }
+   ObjectMove(0, tx, 0, t, price);
+   ObjectSetInteger(0, tx, OBJPROP_COLOR, clr);
+   ObjectSetString(0, tx, OBJPROP_TEXT, text + "  " + DoubleToString(price, Digits));
+  }
+
+void DrawLevelLines()
+  {
+   if(!DrawLevels) return;
+   if(IsTesting() && !IsVisualMode()) return;
+   for(int sd = 0; sd < 2; sd++)
+     {
+      bool   buy  = (sd == SD_BUY);
+      string name = buy ? "BUY" : "SELL";
+      string id   = buy ? "B" : "S";
+      if(g_cnt[sd] == 0)
+        {
+         LevelLine(id + "E", 0, clrNONE, STYLE_SOLID, "");
+         LevelLine(id + "T", 0, clrNONE, STYLE_SOLID, "");
+         LevelLine(id + "S", 0, clrNONE, STYLE_SOLID, "");
+         LevelLine(id + "N", 0, clrNONE, STYLE_SOLID, "");
+         continue;
+        }
+      double be  = BreakEven(sd);
+      double tgt = buy ? be + TargetPoints(sd) * Point : be - TargetPoints(sd) * Point;
+      color  cE  = buy ? clrDodgerBlue : clrOrangeRed;
+      // entry: average (break-even) price of the basket
+      LevelLine(id + "E", be, cE, STYLE_SOLID,
+                StringFormat("%s entry (%d x %.2f)", name, g_cnt[sd], g_lots[sd]));
+      // target: where the basket is closed; falls while the trend is against it
+      LevelLine(id + "T", tgt, clrLimeGreen, STYLE_DASH,
+                name + (DecayPoints(sd) > 0 ? " target (falling)" : " target"));
+      // stop loss of the orders, when one is set
+      LevelLine(id + "S", g_slPrice[sd], clrRed, STYLE_DASHDOT, name + " stop loss");
+      // next step order against the position
+      double nxt = 0;
+      if(g_cnt[sd] < MaxOrdersPerSide && LastCycleStep > 0)
+         nxt = buy ? g_lastPrice[sd] - LastCycleStep * Point : g_lastPrice[sd] + LastCycleStep * Point;
+      LevelLine(id + "N", nxt, clrGray, STYLE_DOT, name + " next step");
+     }
+  }
+
+//+------------------------------------------------------------------+
 //| PERSISTENCE                                                      |
 //+------------------------------------------------------------------+
 void SaveVal(string name, double value, double inputValue)
@@ -541,6 +626,7 @@ void OnTick()
       if(DecayPoints(SD_BUY) > 0 || DecayPoints(SD_SELL) > 0) g_status += " (decay)";
       if(UseTrendEntry) g_status += (td == 1 ? "  trend UP" : (td == -1 ? "  trend DOWN" : "  no trend - waiting"));
      }
+   DrawLevelLines();
    if(ShowPanel) RefreshPanel();
   }
 
