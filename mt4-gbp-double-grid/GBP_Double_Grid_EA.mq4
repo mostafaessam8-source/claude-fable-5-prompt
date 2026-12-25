@@ -40,6 +40,8 @@ input double          AutolotDepositPer001 = 1000;        // Deposit per 0.01 lo
 input ENUM_MULT_TYPE  MultiplierType       = MULT_TIMES;  // How the next order grows
 input double          Multiplier           = 1.5;         // Multiplier (or added lots)
 
+input double          PointScale           = 0;           // Multiplies ALL point distances (0 = auto for the symbol, 1 = as written)
+
 input string          _m2 = "===== TAKE PROFIT =====";
 input ENUM_TP_MODE    TPMode               = TP_FIXED;    // TP mode
 input int             FixedTPPoints        = 200;         // Fixed virtual TP (points) - also the panel TP
@@ -112,6 +114,8 @@ string   pfx = "GDG_";
 int      g_cnt[2];
 double   g_lots[2], g_sumLP[2], g_pnl[2], g_lastLot[2], g_lastPrice[2];
 datetime g_lastTime[2];
+double   g_firstLot[2];            // lot of the oldest order of each direction
+datetime g_firstTime[2];
 double   g_slPrice[2];             // stop loss nearest to the market per direction (0 = none)
 
 //--- panel / operating state
@@ -122,6 +126,7 @@ int      g_pStartH = 0, g_pEndH = 0, g_pTP = 0, g_pSL = 0;
 double   g_pLot = 0.01;
 double   g_peakEquity = 0;
 datetime g_cycleBar = 0;
+double   g_scale = 1.0;            // factor applied to every distance given in points
 double   g_decaySec[2];            // time the trend has been against each basket (seconds)
 datetime g_lastTick = 0;
 string   g_status = "Starting";
@@ -156,6 +161,26 @@ double NormLot(double lot)
    return NormalizeDouble(lot, 2);
   }
 
+// The point distances are written for GBPUSD. On another symbol the same number of
+// points is a very different move (300 points are 30 pips on GBPUSD but only $0.30 on
+// 3-digit gold), so in auto mode they are scaled to the same share of the price.
+void SetScale()
+  {
+   g_scale = PointScale;
+   if(PointScale <= 0)
+     {
+      g_scale = 1.0;
+      double pricePoints = (Point > 0) ? Bid / Point : 0;
+      if(pricePoints <= 0) pricePoints = (Point > 0) ? iClose(Symbol(), PERIOD_D1, 1) / Point : 0;
+      double f = pricePoints / 127000.0;          // GBPUSD near 1.27000 = factor 1
+      if(f > 1.5 || (f > 0 && f < 0.7)) g_scale = NormalizeDouble(f, 1);
+      if(g_scale < 0.1) g_scale = 0.1;
+     }
+   Print("GBP Double Grid EA | point scale for ", Symbol(), ": x", DoubleToString(g_scale, 1),
+         " | TP ", DoubleToString(FixedTPPoints * g_scale, 0), " points, step ",
+         DoubleToString(LastCycleStep * g_scale, 0), " points");
+  }
+
 double BaseLot()
   {
    double lot = FirstOrderLot;
@@ -166,8 +191,14 @@ double BaseLot()
 double NextLot(int sd)
   {
    if(g_cnt[sd] == 0) return BaseLot();
-   double lot = (MultiplierType == MULT_TIMES) ? g_lastLot[sd] * Multiplier : g_lastLot[sd] + Multiplier;
-   return NormLot(lot);
+   // grown from the first lot by the number of orders, then rounded to the NEAREST lot step.
+   // (Multiplying the last, already rounded lot would keep 0.01 x 1.5 at 0.01 for ever.)
+   double first = (g_firstLot[sd] > 0) ? g_firstLot[sd] : BaseLot();
+   double lot   = (MultiplierType == MULT_TIMES) ? first * MathPow(Multiplier, g_cnt[sd]) : first + g_cnt[sd] * Multiplier;
+   double step  = MarketInfo(Symbol(), MODE_LOTSTEP);
+   if(step <= 0) step = 0.01;
+   lot = MathRound(lot / step) * step;
+   return NormLot(MathMax(lot, g_lastLot[sd]));
   }
 
 bool Retryable(int e)
@@ -237,11 +268,11 @@ double BaseTP()
       double atr = iATR(Symbol(), ATRTimeframe, ATRPeriod, 1);
       if(atr > 0) return atr * ATRTPMultiplier / Point;
      }
-   return (double)g_pTP;
+   return g_pTP * g_scale;
   }
 
 // take profit of a direction: base + number of orders of the OTHER direction x increase
-double TPFor(int sd) { return BaseTP() + g_cnt[1 - sd] * IncreaseTPPerOrder; }
+double TPFor(int sd) { return BaseTP() + g_cnt[1 - sd] * IncreaseTPPerOrder * g_scale; }
 
 //+------------------------------------------------------------------+
 //| TRADE REQUESTS                                                   |
@@ -262,7 +293,7 @@ int SendMarket(int type, double lot)
       double sl = 0;
       if(g_pSL > 0)
         {
-         double d = MathMax(g_pSL * Point, StopLvl() + (Ask - Bid) + Point);
+         double d = MathMax(g_pSL * g_scale * Point, StopLvl() + (Ask - Bid) + Point);
          sl = NP(buy ? Bid - d : Ask + d);
         }
       ResetLastError();
@@ -315,6 +346,7 @@ void Scan()
      {
       g_cnt[k] = 0; g_lots[k] = 0; g_sumLP[k] = 0; g_pnl[k] = 0;
       g_lastLot[k] = 0; g_lastPrice[k] = 0; g_lastTime[k] = 0; g_slPrice[k] = 0;
+      g_firstLot[k] = 0; g_firstTime[k] = 0;
      }
    for(int i = OrdersTotal() - 1; i >= 0; i--)
      {
@@ -325,6 +357,11 @@ void Scan()
       g_lots[t]  += OrderLots();
       g_sumLP[t] += OrderLots() * OrderOpenPrice();
       g_pnl[t]   += OrderProfit() + OrderSwap() + OrderCommission();
+      if(g_firstTime[t] == 0 || OrderOpenTime() < g_firstTime[t])
+        {
+         g_firstTime[t] = OrderOpenTime();
+         g_firstLot[t]  = OrderLots();
+        }
       double osl = OrderStopLoss();
       if(osl > 0)
         {
@@ -371,8 +408,8 @@ double DecayPoints(int sd)
    if(!EnableTPDecay || g_cnt[sd] == 0) return 0;
    double hours = (g_decaySec[sd] - DecayStartAfterMinutes * 60.0) / 3600.0;
    if(hours <= 0) return 0;
-   double d = DecayPointsPerHour * MathPow(hours, MathMax(DecayPower, 0.1));
-   if(DecayMaxLossPoints > 0) d = MathMin(d, TPFor(sd) + DecayMaxLossPoints);
+   double d = DecayPointsPerHour * g_scale * MathPow(hours, MathMax(DecayPower, 0.1));
+   if(DecayMaxLossPoints > 0) d = MathMin(d, TPFor(sd) + DecayMaxLossPoints * g_scale);
    return d;
   }
 
@@ -444,7 +481,7 @@ void Strategy()
       if(cyclingPossible && StepWorkMode != STEP_ALWAYS) continue;
       if(g_pause[sd2] || !g_allow[sd2] || !SpreadOK()) continue;
       double against = (sd2 == SD_BUY) ? g_lastPrice[sd2] - Ask : Bid - g_lastPrice[sd2];
-      if(against >= LastCycleStep * Point)
+      if(against >= LastCycleStep * g_scale * Point)
         {
          SendMarket(sd2 == SD_BUY ? OP_BUY : OP_SELL, NextLot(sd2));
          Scan();
@@ -533,7 +570,7 @@ void DrawLevelLines()
       // next step order against the position
       double nxt = 0;
       if(g_cnt[sd] < MaxOrdersPerSide && LastCycleStep > 0)
-         nxt = buy ? g_lastPrice[sd] - LastCycleStep * Point : g_lastPrice[sd] + LastCycleStep * Point;
+         nxt = buy ? g_lastPrice[sd] - LastCycleStep * g_scale * Point : g_lastPrice[sd] + LastCycleStep * g_scale * Point;
       LevelLine(id + "N", nxt, clrGray, STYLE_DOT, name + " next step");
      }
   }
@@ -592,6 +629,7 @@ void LoadState()
 int OnInit()
   {
    LoadState();
+   SetScale();
    g_peakEquity = AccountEquity();
    if(StringFind(Symbol(), "GBPUSD") < 0)
       Print("GBP Double Grid EA | note: tuned for GBPUSD, current symbol is ", Symbol());
@@ -623,6 +661,7 @@ void OnTick()
       int td = UseTrendEntry ? TrendDir() : 0;
       g_status = StringFormat("B %d x %.2f  S %d x %.2f  TP %.0f/%.0f", g_cnt[0], g_lots[0], g_cnt[1], g_lots[1],
                               TargetPoints(SD_BUY), TargetPoints(SD_SELL));
+      if(MathAbs(g_scale - 1.0) > 0.01) g_status += StringFormat(" (x%.1f)", g_scale);
       if(DecayPoints(SD_BUY) > 0 || DecayPoints(SD_SELL) > 0) g_status += " (decay)";
       if(UseTrendEntry) g_status += (td == 1 ? "  trend UP" : (td == -1 ? "  trend DOWN" : "  no trend - waiting"));
      }
