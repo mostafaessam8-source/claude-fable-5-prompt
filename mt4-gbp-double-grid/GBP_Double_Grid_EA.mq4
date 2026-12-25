@@ -57,6 +57,14 @@ input bool            TrendUseADX          = true;        // Require a strong tr
 input int             TrendADXPeriod       = 14;          // ADX period
 input double          TrendADXMinimum      = 20.0;        // Minimum ADX
 
+input string          _m2c = "===== TAKE PROFIT DECAY (trend against the basket) =====";
+input bool            EnableTPDecay        = true;        // Lower the TP with time while the trend is against
+input int             DecayStartAfterMinutes = 0;         // Wait this long before the TP starts to fall
+input double          DecayPointsPerHour   = 50;          // Speed: points per hour
+input double          DecayPower           = 1.0;         // 1 = steady, above 1 = faster and faster
+input int             DecayMaxLossPoints   = 0;           // Lowest level below break-even (0 = no limit)
+input bool            DecayResetOnTrendReturn = true;     // Trend back with the basket: TP returns to normal
+
 input string          _m3 = "===== LAST CYCLE =====";
 input int             LastCycleStep        = 300;         // Step between orders when cycling is not possible (points)
 input ENUM_STEP_MODE  StepWorkMode         = STEP_LAST_CYCLE; // Step mode
@@ -112,6 +120,8 @@ int      g_pStartH = 0, g_pEndH = 0, g_pTP = 0, g_pSL = 0;
 double   g_pLot = 0.01;
 double   g_peakEquity = 0;
 datetime g_cycleBar = 0;
+double   g_decaySec[2];            // time the trend has been against each basket (seconds)
+datetime g_lastTick = 0;
 string   g_status = "Starting";
 string   g_lastError = "";
 
@@ -322,6 +332,46 @@ void Scan()
      }
   }
 
+// Counts the time the trend has been against each basket.
+void UpdateDecay()
+  {
+   datetime now = TimeCurrent();
+   // a gap (weekend, terminal closed) counts as one hour at most
+   double dt = (g_lastTick > 0) ? MathMin((double)(now - g_lastTick), 3600.0) : 0;
+   if(dt < 0) dt = 0;
+   g_lastTick = now;
+   int td = TrendDir();
+   for(int sd = 0; sd < 2; sd++)
+     {
+      if(g_cnt[sd] == 0) { g_decaySec[sd] = 0; continue; }
+      bool against = (sd == SD_BUY) ? (td == -1) : (td == 1);
+      bool with    = (sd == SD_BUY) ? (td == 1)  : (td == -1);
+      if(against)                               g_decaySec[sd] += dt;
+      else if(with && DecayResetOnTrendReturn)  g_decaySec[sd] = 0;
+      // no clear trend: the counter is kept as it is
+     }
+   if(!IsTesting())
+     {
+      GlobalVariableSet(GV("decB"), g_decaySec[0]);
+      GlobalVariableSet(GV("decS"), g_decaySec[1]);
+     }
+  }
+
+// points taken off the take profit of a basket:  speed x hours ^ power
+double DecayPoints(int sd)
+  {
+   if(!EnableTPDecay || g_cnt[sd] == 0) return 0;
+   double hours = (g_decaySec[sd] - DecayStartAfterMinutes * 60.0) / 3600.0;
+   if(hours <= 0) return 0;
+   double d = DecayPointsPerHour * MathPow(hours, MathMax(DecayPower, 0.1));
+   if(DecayMaxLossPoints > 0) d = MathMin(d, TPFor(sd) + DecayMaxLossPoints);
+   return d;
+  }
+
+// distance of the close level from the basket break-even price, in points.
+// Positive = profit. It falls with time and can go below zero (close at a loss).
+double TargetPoints(int sd) { return TPFor(sd) - DecayPoints(sd); }
+
 double BreakEven(int sd) { return (g_lots[sd] > 0) ? g_sumLP[sd] / g_lots[sd] : 0; }
 
 //+------------------------------------------------------------------+
@@ -330,6 +380,8 @@ double BreakEven(int sd) { return (g_lots[sd] > 0) ? g_sumLP[sd] / g_lots[sd] : 
 void Strategy()
   {
    Scan();
+
+   UpdateDecay();
 
    //--- equity protection
    double eq = AccountEquity();
@@ -352,9 +404,12 @@ void Strategy()
       if(g_cnt[sd] == 0) continue;
       int    opp = 1 - sd;
       double be  = BreakEven(sd);
-      double tp  = TPFor(sd) * Point;
+      double tp  = TargetPoints(sd) * Point;
       bool   hit = (sd == SD_BUY) ? (Bid >= be + tp) : (Ask <= be - tp);
-      if(!hit || g_pnl[sd] <= 0) continue;
+      bool   decaying = (DecayPoints(sd) > 0);
+      // normal take profit needs a real profit; a decayed level may close at a loss
+      if(!hit || (!decaying && g_pnl[sd] <= 0)) continue;
+      bool   inProfit = (g_pnl[sd] > 0);
       // long one-way moves: at most one cycle per candle once a basket is large
       if(OneClosurePerCandleAfter > 0 && MathMax(g_cnt[0], g_cnt[1]) >= OneClosurePerCandleAfter && g_cycleBar == Time[0]) continue;
 
@@ -364,7 +419,7 @@ void Strategy()
       g_cycleBar = Time[0];
       Scan();
       // the direction that is still open gets one more, larger order
-      if(g_newSeries && g_cnt[opp] > 0 && g_cnt[opp] < MaxOrdersPerSide && SideAllowed(opp) && SideAllowed(sd))
+      if(inProfit && g_newSeries && g_cnt[opp] > 0 && g_cnt[opp] < MaxOrdersPerSide && SideAllowed(opp) && SideAllowed(sd))
         {
          SendMarket(opp == SD_BUY ? OP_BUY : OP_SELL, NextLot(opp));
          Scan();
@@ -441,6 +496,9 @@ void LoadState()
    g_pTP       = (int)LoadVal("pTP", FixedTPPoints);
    g_pSL       = (int)LoadVal("pSL", PanelSLPoints);
    g_pLot      = LoadVal("pLot", PanelLot);
+   g_decaySec[0] = 0; g_decaySec[1] = 0;
+   if(!IsTesting() && GlobalVariableCheck(GV("decB"))) g_decaySec[0] = GlobalVariableGet(GV("decB"));
+   if(!IsTesting() && GlobalVariableCheck(GV("decS"))) g_decaySec[1] = GlobalVariableGet(GV("decS"));
   }
 
 //+------------------------------------------------------------------+
@@ -479,7 +537,8 @@ void OnTick()
      {
       int td = UseTrendEntry ? TrendDir() : 0;
       g_status = StringFormat("B %d x %.2f  S %d x %.2f  TP %.0f/%.0f", g_cnt[0], g_lots[0], g_cnt[1], g_lots[1],
-                              TPFor(SD_BUY), TPFor(SD_SELL));
+                              TargetPoints(SD_BUY), TargetPoints(SD_SELL));
+      if(DecayPoints(SD_BUY) > 0 || DecayPoints(SD_SELL) > 0) g_status += " (decay)";
       if(UseTrendEntry) g_status += (td == 1 ? "  trend UP" : (td == -1 ? "  trend DOWN" : "  no trend - waiting"));
      }
    if(ShowPanel) RefreshPanel();
