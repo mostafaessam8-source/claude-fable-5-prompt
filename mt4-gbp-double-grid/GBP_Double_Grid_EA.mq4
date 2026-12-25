@@ -1,0 +1,650 @@
+//+------------------------------------------------------------------+
+//|                                         GBP_Double_Grid_EA.mq4   |
+//|  Two-way grid EA for GBPUSD (MetaTrader 4)                       |
+//|                                                                  |
+//|  - Starts with one BUY and one SELL.                             |
+//|  - When one direction reaches its (virtual) take profit it is    |
+//|    closed, a new order of that direction is opened, and the      |
+//|    OTHER direction receives an additional, larger order.         |
+//|  - A basket is closed when price returns to its break-even       |
+//|    price plus the take-profit distance.                          |
+//|  WARNING: the losing direction grows in volume (martingale       |
+//|  style). There is no stop loss per order. High risk.             |
+//+------------------------------------------------------------------+
+#property copyright "GBP Double Grid EA"
+#property version   "1.00"
+#property strict
+#property description "Two-way grid for GBPUSD: both directions trade, the open direction is multiplied."
+#property description "High risk: volume grows against the trend."
+
+enum ENUM_MULT_TYPE
+  {
+   MULT_TIMES = 0,   // last lot x multiplier
+   MULT_PLUS  = 1    // last lot + value
+  };
+enum ENUM_TP_MODE
+  {
+   TP_FIXED = 0,     // Fixed TP in points
+   TP_ATR   = 1      // ATR based TP
+  };
+enum ENUM_STEP_MODE
+  {
+   STEP_LAST_CYCLE = 0,  // Step grid only when cycling is not possible
+   STEP_ALWAYS     = 1   // Always add by step as well
+  };
+
+input string          _m1 = "===== MAIN =====";
+input double          FirstOrderLot        = 0.01;        // Size of the first order
+input bool            EnableAutolot        = false;       // Automatic lot calculation
+input double          AutolotDepositPer001 = 1000;        // Deposit per 0.01 lot (autolot)
+input ENUM_MULT_TYPE  MultiplierType       = MULT_TIMES;  // How the next order grows
+input double          Multiplier           = 1.5;         // Multiplier (or added lots)
+
+input string          _m2 = "===== TAKE PROFIT =====";
+input ENUM_TP_MODE    TPMode               = TP_FIXED;    // TP mode
+input int             FixedTPPoints        = 200;         // Fixed virtual TP (points) - also the panel TP
+input double          ATRTPMultiplier      = 1.0;         // ATR mode: multiplier
+input int             ATRPeriod            = 14;          // ATR mode: period
+input ENUM_TIMEFRAMES ATRTimeframe         = PERIOD_H1;   // ATR mode: timeframe
+input int             IncreaseTPPerOrder   = 10;          // TP increase per order of the other direction (points)
+
+input string          _m3 = "===== LAST CYCLE =====";
+input int             LastCycleStep        = 300;         // Step between orders when cycling is not possible (points)
+input ENUM_STEP_MODE  StepWorkMode         = STEP_LAST_CYCLE; // Step mode
+input int             OneClosurePerCandleAfter = 5;       // One cycle per candle after N orders (0 = off)
+
+input string          _m4 = "===== PROTECTION =====";
+input int             Slippage             = 10;          // Maximum slippage (points)
+input int             MaxSpreadPoints      = 30;          // Maximum spread (points, 0 = off)
+input double          MaximumLot           = 1.0;         // Maximum size of one order
+input int             MaxOrdersPerSide     = 10;          // Maximum number of orders of one type
+input double          MaxDrawdownPercent   = 30.0;        // Close everything and stop at this equity loss % (0 = off)
+
+input string          _m5 = "===== ADVISOR =====";
+input int             MagicNumber          = 481955;      // Magic number
+input string          OrdersComment        = "GDG";       // Comment of the orders
+input bool            AllowBuy             = true;        // Allow BUY orders
+input bool            AllowSell            = true;        // Allow SELL orders
+input bool            AllowNewAfterClose   = true;        // Open new orders after a close (new series)
+input int             MaxRetries           = 3;           // Retry attempts per request
+
+input string          _m6 = "===== CONTROL PANEL =====";
+input bool            ShowPanel            = true;        // Show the panel
+input int             PanelX               = 10;          // Panel X
+input int             PanelY               = 22;          // Panel Y
+input int             PanelStartHour       = 0;           // Start hour, server time (0 and 0 = all day)
+input int             PanelEndHour         = 0;           // End hour
+input int             PanelSLPoints        = 0;           // Stop loss per order in points (0 = none)
+input double          PanelLot             = 0.01;        // Lot of Open Buy / Open Sell
+
+#define SD_BUY   0
+#define SD_SELL  1
+#define CP_W      246
+#define CP_BG     C'222,222,222'
+#define CP_BLUE   C'0,0,255'
+#define CP_RED    C'255,0,0'
+#define CP_GREEN  C'0,128,0'
+#define CP_PURPLE C'153,50,204'
+#define CP_GREY   C'150,150,150'
+#define CP_ORANGE C'255,140,0'
+
+string   pfx = "GDG_";
+
+//--- baskets (rebuilt from the open orders on every tick)
+int      g_cnt[2];
+double   g_lots[2], g_sumLP[2], g_pnl[2], g_lastLot[2], g_lastPrice[2];
+datetime g_lastTime[2];
+
+//--- panel / operating state
+bool     g_allow[2];
+bool     g_pause[2];
+bool     g_newSeries = true;
+int      g_pStartH = 0, g_pEndH = 0, g_pTP = 0, g_pSL = 0;
+double   g_pLot = 0.01;
+double   g_peakEquity = 0;
+datetime g_cycleBar = 0;
+string   g_status = "Starting";
+string   g_lastError = "";
+
+//+------------------------------------------------------------------+
+//| HELPERS                                                          |
+//+------------------------------------------------------------------+
+string   GV(string n) { return "GDG_" + IntegerToString(AccountNumber()) + "_" + Symbol() + "_" + IntegerToString(MagicNumber) + "_" + n; }
+bool     IsMine() { return (OrderSymbol() == Symbol() && OrderMagicNumber() == MagicNumber); }
+double   StopLvl() { return MarketInfo(Symbol(), MODE_STOPLEVEL) * Point; }
+
+double NP(double price)
+  {
+   double ts = MarketInfo(Symbol(), MODE_TICKSIZE);
+   if(ts <= 0) ts = Point;
+   return NormalizeDouble(MathRound(price / ts) * ts, Digits);
+  }
+
+double NormLot(double lot)
+  {
+   double minLot = MarketInfo(Symbol(), MODE_MINLOT);
+   double maxLot = MarketInfo(Symbol(), MODE_MAXLOT);
+   double step   = MarketInfo(Symbol(), MODE_LOTSTEP);
+   if(step <= 0)   step = 0.01;
+   if(minLot <= 0) minLot = 0.01;
+   if(maxLot <= 0) maxLot = 100;
+   if(MaximumLot > 0 && lot > MaximumLot) lot = MaximumLot;
+   lot = MathFloor(lot / step + 0.0000001) * step;
+   if(lot < minLot) lot = minLot;
+   if(lot > maxLot) lot = maxLot;
+   return NormalizeDouble(lot, 2);
+  }
+
+double BaseLot()
+  {
+   double lot = FirstOrderLot;
+   if(EnableAutolot && AutolotDepositPer001 > 0) lot = MathFloor(AccountBalance() / AutolotDepositPer001) * 0.01;
+   return NormLot(lot);
+  }
+
+double NextLot(int sd)
+  {
+   if(g_cnt[sd] == 0) return BaseLot();
+   double lot = (MultiplierType == MULT_TIMES) ? g_lastLot[sd] * Multiplier : g_lastLot[sd] + Multiplier;
+   return NormLot(lot);
+  }
+
+bool Retryable(int e)
+  {
+   return (e == 4 || e == 6 || e == 128 || e == 129 || e == 135 || e == 136 || e == 137 || e == 138 || e == 146);
+  }
+
+void LogError(string what, int e)
+  {
+   g_lastError = TimeToString(TimeCurrent(), TIME_MINUTES) + " " + what + ": error " + IntegerToString(e);
+   Print("GBP Double Grid EA | ", what, " failed, error ", e);
+  }
+
+bool TradeReady()
+  {
+   if(!IsTradeAllowed() && !IsTradeContextBusy()) return false;
+   int waited = 0;
+   while(IsTradeContextBusy() && waited < 2000) { Sleep(50); waited += 50; }
+   if(IsTradeContextBusy()) return false;
+   RefreshRates();
+   return true;
+  }
+
+bool SpreadOK() { return (MaxSpreadPoints <= 0 || (Ask - Bid) <= MaxSpreadPoints * Point + Point * 0.5); }
+
+bool InHours()
+  {
+   if(g_pStartH == g_pEndH) return true;
+   int h = TimeHour(TimeCurrent());
+   if(g_pStartH < g_pEndH) return (h >= g_pStartH && h < g_pEndH);
+   return (h >= g_pStartH || h < g_pEndH);
+  }
+
+bool SideAllowed(int sd) { return (g_allow[sd] && !g_pause[sd] && InHours() && SpreadOK()); }
+
+// base take-profit distance in points
+double BaseTP()
+  {
+   if(TPMode == TP_ATR)
+     {
+      double atr = iATR(Symbol(), ATRTimeframe, ATRPeriod, 1);
+      if(atr > 0) return atr * ATRTPMultiplier / Point;
+     }
+   return (double)g_pTP;
+  }
+
+// take profit of a direction: base + number of orders of the OTHER direction x increase
+double TPFor(int sd) { return BaseTP() + g_cnt[1 - sd] * IncreaseTPPerOrder; }
+
+//+------------------------------------------------------------------+
+//| TRADE REQUESTS                                                   |
+//+------------------------------------------------------------------+
+int SendMarket(int type, double lot)
+  {
+   bool buy = (type == OP_BUY);
+   lot = NormLot(lot);
+   ResetLastError();
+   if(AccountFreeMarginCheck(Symbol(), type, lot) <= 0 || GetLastError() == 134)
+     {
+      g_lastError = "not enough margin for " + DoubleToString(lot, 2);
+      return -1;
+     }
+   for(int attempt = 0; attempt < MathMax(1, MaxRetries); attempt++)
+     {
+      if(!TradeReady()) { g_lastError = "trading not allowed / context busy"; break; }
+      double sl = 0;
+      if(g_pSL > 0)
+        {
+         double d = MathMax(g_pSL * Point, StopLvl() + (Ask - Bid) + Point);
+         sl = NP(buy ? Bid - d : Ask + d);
+        }
+      ResetLastError();
+      int ticket = OrderSend(Symbol(), type, lot, NP(buy ? Ask : Bid), Slippage, sl, 0, OrdersComment, MagicNumber, 0,
+                             (buy ? clrDodgerBlue : clrOrangeRed));
+      if(ticket > 0) return ticket;
+      int err = GetLastError();
+      LogError((buy ? "Buy" : "Sell") + " send", err);
+      if(!Retryable(err)) break;
+      Sleep(300);
+     }
+   return -1;
+  }
+
+bool ClosePosition(int ticket)
+  {
+   for(int attempt = 0; attempt < MathMax(1, MaxRetries) + 2; attempt++)
+     {
+      if(!OrderSelect(ticket, SELECT_BY_TICKET)) return false;
+      if(OrderCloseTime() != 0) return true;
+      if(!TradeReady()) { Sleep(300); continue; }
+      ResetLastError();
+      if(OrderClose(ticket, OrderLots(), NP(OrderType() == OP_BUY ? Bid : Ask), Slippage, clrWhite)) return true;
+      int err = GetLastError();
+      LogError("Close #" + IntegerToString(ticket), err);
+      if(!Retryable(err)) break;
+      Sleep(300);
+     }
+   return false;
+  }
+
+// closes every position of a direction (-1 = both); true when none is left
+bool CloseSide(int side)
+  {
+   bool all = true;
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+     {
+      if(!OrderSelect(i, SELECT_BY_POS, MODE_TRADES) || !IsMine()) continue;
+      int t = OrderType();
+      if(t != OP_BUY && t != OP_SELL) continue;
+      if(side != -1 && t != side) continue;
+      if(!ClosePosition(OrderTicket())) all = false;
+     }
+   return all;
+  }
+
+void Scan()
+  {
+   for(int k = 0; k < 2; k++)
+     {
+      g_cnt[k] = 0; g_lots[k] = 0; g_sumLP[k] = 0; g_pnl[k] = 0;
+      g_lastLot[k] = 0; g_lastPrice[k] = 0; g_lastTime[k] = 0;
+     }
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+     {
+      if(!OrderSelect(i, SELECT_BY_POS, MODE_TRADES) || !IsMine()) continue;
+      int t = OrderType();
+      if(t != OP_BUY && t != OP_SELL) continue;
+      g_cnt[t]++;
+      g_lots[t]  += OrderLots();
+      g_sumLP[t] += OrderLots() * OrderOpenPrice();
+      g_pnl[t]   += OrderProfit() + OrderSwap() + OrderCommission();
+      if(OrderOpenTime() >= g_lastTime[t])
+        {
+         g_lastTime[t]  = OrderOpenTime();
+         g_lastLot[t]   = OrderLots();
+         g_lastPrice[t] = OrderOpenPrice();
+        }
+     }
+  }
+
+double BreakEven(int sd) { return (g_lots[sd] > 0) ? g_sumLP[sd] / g_lots[sd] : 0; }
+
+//+------------------------------------------------------------------+
+//| STRATEGY                                                         |
+//+------------------------------------------------------------------+
+void Strategy()
+  {
+   Scan();
+
+   //--- equity protection
+   double eq = AccountEquity();
+   if(g_cnt[0] + g_cnt[1] == 0 || eq > g_peakEquity) g_peakEquity = MathMax(eq, (g_cnt[0] + g_cnt[1] == 0 ? eq : g_peakEquity));
+   if(MaxDrawdownPercent > 0 && g_peakEquity > 0 && (g_peakEquity - eq) / g_peakEquity * 100.0 >= MaxDrawdownPercent &&
+      g_cnt[0] + g_cnt[1] > 0)
+     {
+      Print("GBP Double Grid EA | equity protection: closing everything");
+      CloseSide(-1);
+      g_newSeries = false;
+      g_lastError = "equity protection hit - press New Series";
+      SaveState();
+      Scan();
+      return;
+     }
+
+   //--- 1. take profit of a direction: close it, then enlarge the other direction
+   for(int sd = 0; sd < 2; sd++)
+     {
+      if(g_cnt[sd] == 0) continue;
+      int    opp = 1 - sd;
+      double be  = BreakEven(sd);
+      double tp  = TPFor(sd) * Point;
+      bool   hit = (sd == SD_BUY) ? (Bid >= be + tp) : (Ask <= be - tp);
+      if(!hit || g_pnl[sd] <= 0) continue;
+      // long one-way moves: at most one cycle per candle once a basket is large
+      if(OneClosurePerCandleAfter > 0 && MathMax(g_cnt[0], g_cnt[1]) >= OneClosurePerCandleAfter && g_cycleBar == Time[0]) continue;
+
+      Print("GBP Double Grid EA | take profit: closing ", (sd == SD_BUY ? "BUY" : "SELL"), " (", g_cnt[sd], " orders, ",
+            DoubleToString(g_pnl[sd], 2), ")");
+      if(!CloseSide(sd)) { Scan(); continue; }
+      g_cycleBar = Time[0];
+      Scan();
+      // the direction that is still open gets one more, larger order
+      if(g_newSeries && g_cnt[opp] > 0 && g_cnt[opp] < MaxOrdersPerSide && SideAllowed(opp) && SideAllowed(sd))
+        {
+         SendMarket(opp == SD_BUY ? OP_BUY : OP_SELL, NextLot(opp));
+         Scan();
+        }
+     }
+
+   //--- 2. step grid: when a direction cannot be enlarged by cycling (or always, if selected)
+   for(int sd2 = 0; sd2 < 2; sd2++)
+     {
+      int opp2 = 1 - sd2;
+      if(g_cnt[sd2] == 0 || g_cnt[sd2] >= MaxOrdersPerSide || LastCycleStep <= 0) continue;
+      bool cyclingPossible = (g_newSeries && SideAllowed(opp2));
+      if(cyclingPossible && StepWorkMode != STEP_ALWAYS) continue;
+      if(g_pause[sd2] || !g_allow[sd2] || !SpreadOK()) continue;
+      double against = (sd2 == SD_BUY) ? g_lastPrice[sd2] - Ask : Bid - g_lastPrice[sd2];
+      if(against >= LastCycleStep * Point)
+        {
+         SendMarket(sd2 == SD_BUY ? OP_BUY : OP_SELL, NextLot(sd2));
+         Scan();
+        }
+     }
+
+   //--- 3. an empty direction starts again with the first lot
+   for(int sd3 = 0; sd3 < 2; sd3++)
+     {
+      if(g_cnt[sd3] > 0 || !g_newSeries || !SideAllowed(sd3)) continue;
+      SendMarket(sd3 == SD_BUY ? OP_BUY : OP_SELL, BaseLot());
+      Scan();
+     }
+  }
+
+//+------------------------------------------------------------------+
+//| PERSISTENCE                                                      |
+//+------------------------------------------------------------------+
+void SaveVal(string name, double value, double inputValue)
+  {
+   GlobalVariableSet(GV(name), value);
+   GlobalVariableSet(GV(name + "_in"), inputValue);
+  }
+
+double LoadVal(string name, double inputValue)
+  {
+   if(IsTesting() || !GlobalVariableCheck(GV(name)) || !GlobalVariableCheck(GV(name + "_in"))) return inputValue;
+   if(MathAbs(GlobalVariableGet(GV(name + "_in")) - inputValue) > 0.0000001) return inputValue;
+   return GlobalVariableGet(GV(name));
+  }
+
+void SaveState()
+  {
+   if(IsTesting()) return;
+   SaveVal("allowB", g_allow[0] ? 1 : 0, AllowBuy ? 1 : 0);
+   SaveVal("allowS", g_allow[1] ? 1 : 0, AllowSell ? 1 : 0);
+   SaveVal("pauseB", g_pause[0] ? 1 : 0, 0);
+   SaveVal("pauseS", g_pause[1] ? 1 : 0, 0);
+   SaveVal("series", g_newSeries ? 1 : 0, AllowNewAfterClose ? 1 : 0);
+   SaveVal("pSH",  g_pStartH, PanelStartHour);
+   SaveVal("pEH",  g_pEndH,   PanelEndHour);
+   SaveVal("pTP",  g_pTP,     FixedTPPoints);
+   SaveVal("pSL",  g_pSL,     PanelSLPoints);
+   SaveVal("pLot", g_pLot,    PanelLot);
+  }
+
+void LoadState()
+  {
+   g_allow[0]  = (LoadVal("allowB", AllowBuy ? 1 : 0) > 0.5);
+   g_allow[1]  = (LoadVal("allowS", AllowSell ? 1 : 0) > 0.5);
+   g_pause[0]  = (LoadVal("pauseB", 0) > 0.5);
+   g_pause[1]  = (LoadVal("pauseS", 0) > 0.5);
+   g_newSeries = (LoadVal("series", AllowNewAfterClose ? 1 : 0) > 0.5);
+   g_pStartH   = (int)LoadVal("pSH", PanelStartHour);
+   g_pEndH     = (int)LoadVal("pEH", PanelEndHour);
+   g_pTP       = (int)LoadVal("pTP", FixedTPPoints);
+   g_pSL       = (int)LoadVal("pSL", PanelSLPoints);
+   g_pLot      = LoadVal("pLot", PanelLot);
+  }
+
+//+------------------------------------------------------------------+
+//| EVENTS                                                           |
+//+------------------------------------------------------------------+
+int OnInit()
+  {
+   LoadState();
+   g_peakEquity = AccountEquity();
+   if(StringFind(Symbol(), "GBPUSD") < 0)
+      Print("GBP Double Grid EA | note: tuned for GBPUSD, current symbol is ", Symbol());
+   Scan();
+   if(ShowPanel) { BuildPanel(); RefreshPanel(); }
+   EventSetTimer(1);
+   return(INIT_SUCCEEDED);
+  }
+
+void OnDeinit(const int reason)
+  {
+   EventKillTimer();
+   SaveState();
+   ObjectsDeleteAll(0, pfx);
+   ChartRedraw();
+  }
+
+void OnTick()
+  {
+   PollButtons();
+   Strategy();
+
+   if(!IsTesting() && !IsTradeAllowed() && !IsTradeContextBusy()) g_status = "AutoTrading is OFF";
+   else if(!g_newSeries)  g_status = "New series OFF - finishing";
+   else if(!InHours())    g_status = "Outside trading hours";
+   else if(!SpreadOK())   g_status = "Spread too high";
+   else g_status = StringFormat("B %d x %.2f  S %d x %.2f  TP %.0f/%.0f", g_cnt[0], g_lots[0], g_cnt[1], g_lots[1],
+                                TPFor(SD_BUY), TPFor(SD_SELL));
+   if(ShowPanel) RefreshPanel();
+  }
+
+void OnTimer()
+  {
+   if(!ShowPanel) return;
+   Scan();
+   RefreshPanel();
+  }
+
+void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
+  {
+   if(StringFind(sparam, pfx) != 0) return;
+   if(id == CHARTEVENT_OBJECT_ENDEDIT) { PanelEdit(sparam); return; }
+   if(id != CHARTEVENT_OBJECT_CLICK) return;
+   if(ObjectGetInteger(0, sparam, OBJPROP_TYPE) != OBJ_BUTTON) return;
+   HandleClick(sparam);
+  }
+
+// Strategy Tester (visual mode) never calls OnChartEvent: read the button states instead
+void PollButtons()
+  {
+   if(!IsTesting() || !IsVisualMode() || !ShowPanel) return;
+   string clicked = "";
+   for(int i = ObjectsTotal(0, -1, OBJ_BUTTON) - 1; i >= 0; i--)
+     {
+      string n = ObjectName(0, i, -1, OBJ_BUTTON);
+      if(StringFind(n, pfx) != 0) continue;
+      if(ObjectGetInteger(0, n, OBJPROP_STATE) != 0) { clicked = n; break; }
+     }
+   if(clicked != "") HandleClick(clicked);
+  }
+
+void PanelEdit(const string name)
+  {
+   double v = StringToDouble(ObjectGetString(0, name, OBJPROP_TEXT));
+   if(v < 0) v = 0;
+   if(name == pfx + "EdSH")  g_pStartH = (int)MathMin(v, 23);
+   if(name == pfx + "EdEH")  g_pEndH   = (int)MathMin(v, 23);
+   if(name == pfx + "EdTP")  g_pTP     = (int)MathMax(v, 1);
+   if(name == pfx + "EdSL")  g_pSL     = (int)v;
+   if(name == pfx + "EdLot") g_pLot    = NormLot(v);
+   SaveState();
+   SyncEdits();
+   ChartRedraw();
+  }
+
+void HandleClick(const string name)
+  {
+   ObjectSetInteger(0, name, OBJPROP_STATE, false);
+   if(name == pfx + "BtnTB")      g_allow[SD_BUY]  = !g_allow[SD_BUY];
+   else if(name == pfx + "BtnTS") g_allow[SD_SELL] = !g_allow[SD_SELL];
+   else if(name == pfx + "BtnPB") g_pause[SD_BUY]  = !g_pause[SD_BUY];
+   else if(name == pfx + "BtnPS") g_pause[SD_SELL] = !g_pause[SD_SELL];
+   else if(name == pfx + "BtnCB") CloseSide(SD_BUY);
+   else if(name == pfx + "BtnCS") CloseSide(SD_SELL);
+   else if(name == pfx + "BtnOB") SendMarket(OP_BUY,  g_pLot);
+   else if(name == pfx + "BtnOS") SendMarket(OP_SELL, g_pLot);
+   else if(name == pfx + "BtnNew")
+     {
+      g_newSeries = !g_newSeries;
+      if(g_newSeries) { g_peakEquity = AccountEquity(); g_lastError = ""; }
+     }
+   SaveState();
+   Scan();
+   if(ShowPanel) RefreshPanel();
+  }
+
+//+------------------------------------------------------------------+
+//| CONTROL PANEL                                                    |
+//+------------------------------------------------------------------+
+void SyncEdits()
+  {
+   if(ObjectFind(0, pfx + "EdSH") < 0) return;
+   ObjectSetString(0, pfx + "EdSH",  OBJPROP_TEXT, IntegerToString(g_pStartH));
+   ObjectSetString(0, pfx + "EdEH",  OBJPROP_TEXT, IntegerToString(g_pEndH));
+   ObjectSetString(0, pfx + "EdTP",  OBJPROP_TEXT, IntegerToString(g_pTP));
+   ObjectSetString(0, pfx + "EdSL",  OBJPROP_TEXT, IntegerToString(g_pSL));
+   ObjectSetString(0, pfx + "EdLot", OBJPROP_TEXT, DoubleToString(g_pLot, 2));
+  }
+
+void BuildPanel()
+  {
+   int x = PanelX, y = PanelY;
+   Rect(pfx + "Bg", x, y, CP_W, 410, CP_BG, clrWhite);
+   Rect(pfx + "Hd", x, y, CP_W, 44, CP_BLUE, clrWhite);
+   Lbl(pfx + "Title", "GBP Double Grid", x + 40, y + 8, clrWhite, 16);
+   Lbl(pfx + "Time", "Time Terminal:", x + 8, y + 52,  CP_BLUE, 11);
+   Lbl(pfx + "PB",   "Buy profit: 0",  x + 8, y + 82,  CP_BLUE, 11);
+   Lbl(pfx + "PS",   "Sell profit: 0", x + 8, y + 106, CP_BLUE, 11);
+
+   Btn(pfx + "BtnTB", "Trade Buy",  x + 8,   y + 138, 112, 34, CP_RED);
+   Btn(pfx + "BtnTS", "Trade Sell", x + 126, y + 138, 112, 34, CP_RED);
+   Btn(pfx + "BtnPB", "Pause Buy",  x + 8,   y + 178, 112, 34, CP_GREEN);
+   Btn(pfx + "BtnPS", "Pause Sell", x + 126, y + 178, 112, 34, CP_GREEN);
+
+   Lbl(pfx + "LSH", "Start Hour", x + 18,  y + 220, C'110,110,110', 11);
+   Lbl(pfx + "LEH", "End Hour",   x + 142, y + 220, C'110,110,110', 11);
+   Edt(pfx + "EdSH", "0", x + 8,   y + 244, 112, 30);
+   Edt(pfx + "EdEH", "0", x + 126, y + 244, 112, 30);
+
+   Lbl(pfx + "LTP", "TP:", x + 10,  y + 290, C'110,110,110', 11);
+   Edt(pfx + "EdTP", "0", x + 46,  y + 284, 74, 30);
+   Lbl(pfx + "LSL", "SL:", x + 130, y + 290, C'110,110,110', 11);
+   Edt(pfx + "EdSL", "0", x + 164, y + 284, 74, 30);
+
+   Btn(pfx + "BtnCB",  "Close Buy",  x + 8,   y + 326, 112, 34, CP_PURPLE);
+   Btn(pfx + "BtnCS",  "Close Sell", x + 126, y + 326, 112, 34, CP_PURPLE);
+   Btn(pfx + "BtnNew", "New Series", x + 8,   y + 366, 230, 36, CP_GREEN);
+
+   Btn(pfx + "BtnOB", "Open Buy",  x,       y + 420, 90, 30, CP_PURPLE);
+   Edt(pfx + "EdLot", "0.01",      x + 92,  y + 420, 62, 30);
+   Btn(pfx + "BtnOS", "Open Sell", x + 156, y + 420, 90, 30, CP_PURPLE);
+   Lbl(pfx + "Stat", " ", x, y + 456, clrSilver, 8);
+   SyncEdits();
+   ChartRedraw();
+  }
+
+void RefreshPanel()
+  {
+   if(ObjectFind(0, pfx + "Bg") < 0) BuildPanel();
+   ObjectSetString(0, pfx + "Time", OBJPROP_TEXT, "Time Terminal: " + TimeToString(TimeCurrent(), TIME_SECONDS));
+   ObjectSetString(0, pfx + "PB", OBJPROP_TEXT, "Buy profit: "  + DoubleToString(g_pnl[SD_BUY], 2));
+   ObjectSetString(0, pfx + "PS", OBJPROP_TEXT, "Sell profit: " + DoubleToString(g_pnl[SD_SELL], 2));
+   // Trade: red = direction is traded, grey = off.  Pause: green = running, orange = paused.
+   // New Series: green = new orders after a close, grey = finish what is open and stop.
+   ObjectSetInteger(0, pfx + "BtnTB", OBJPROP_BGCOLOR, (g_allow[SD_BUY]  ? CP_RED : CP_GREY));
+   ObjectSetInteger(0, pfx + "BtnTS", OBJPROP_BGCOLOR, (g_allow[SD_SELL] ? CP_RED : CP_GREY));
+   ObjectSetInteger(0, pfx + "BtnPB", OBJPROP_BGCOLOR, (g_pause[SD_BUY]  ? CP_ORANGE : CP_GREEN));
+   ObjectSetInteger(0, pfx + "BtnPS", OBJPROP_BGCOLOR, (g_pause[SD_SELL] ? CP_ORANGE : CP_GREEN));
+   ObjectSetString(0, pfx + "BtnPB", OBJPROP_TEXT, (g_pause[SD_BUY]  ? "Resume Buy"  : "Pause Buy"));
+   ObjectSetString(0, pfx + "BtnPS", OBJPROP_TEXT, (g_pause[SD_SELL] ? "Resume Sell" : "Pause Sell"));
+   ObjectSetInteger(0, pfx + "BtnNew", OBJPROP_BGCOLOR, (g_newSeries ? CP_GREEN : CP_GREY));
+   ObjectSetString(0, pfx + "Stat", OBJPROP_TEXT, g_status + (g_lastError == "" ? "" : "  |  " + StringSubstr(g_lastError, 0, 44)));
+   ChartRedraw();
+  }
+
+void Rect(string n, int x, int y, int w, int h, color bg, color border)
+  {
+   if(ObjectFind(0, n) < 0) ObjectCreate(0, n, OBJ_RECTANGLE_LABEL, 0, 0, 0);
+   ObjectSetInteger(0, n, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+   ObjectSetInteger(0, n, OBJPROP_XDISTANCE, x);
+   ObjectSetInteger(0, n, OBJPROP_YDISTANCE, y);
+   ObjectSetInteger(0, n, OBJPROP_XSIZE, w);
+   ObjectSetInteger(0, n, OBJPROP_YSIZE, h);
+   ObjectSetInteger(0, n, OBJPROP_BGCOLOR, bg);
+   ObjectSetInteger(0, n, OBJPROP_BORDER_TYPE, BORDER_FLAT);
+   ObjectSetInteger(0, n, OBJPROP_COLOR, border);
+   ObjectSetInteger(0, n, OBJPROP_BACK, false);
+   ObjectSetInteger(0, n, OBJPROP_SELECTABLE, false);
+   ObjectSetInteger(0, n, OBJPROP_HIDDEN, true);
+  }
+
+void Lbl(string n, string text, int x, int y, color clr, int size)
+  {
+   if(ObjectFind(0, n) < 0) ObjectCreate(0, n, OBJ_LABEL, 0, 0, 0);
+   ObjectSetInteger(0, n, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+   ObjectSetInteger(0, n, OBJPROP_XDISTANCE, x);
+   ObjectSetInteger(0, n, OBJPROP_YDISTANCE, y);
+   ObjectSetString(0, n, OBJPROP_FONT, "Arial");
+   ObjectSetInteger(0, n, OBJPROP_FONTSIZE, size);
+   ObjectSetInteger(0, n, OBJPROP_COLOR, clr);
+   ObjectSetString(0, n, OBJPROP_TEXT, (text == "" ? " " : text));
+   ObjectSetInteger(0, n, OBJPROP_SELECTABLE, false);
+   ObjectSetInteger(0, n, OBJPROP_HIDDEN, true);
+  }
+
+void Btn(string n, string text, int x, int y, int w, int h, color bg)
+  {
+   if(ObjectFind(0, n) < 0) ObjectCreate(0, n, OBJ_BUTTON, 0, 0, 0);
+   ObjectSetInteger(0, n, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+   ObjectSetInteger(0, n, OBJPROP_XDISTANCE, x);
+   ObjectSetInteger(0, n, OBJPROP_YDISTANCE, y);
+   ObjectSetInteger(0, n, OBJPROP_XSIZE, w);
+   ObjectSetInteger(0, n, OBJPROP_YSIZE, h);
+   ObjectSetString(0, n, OBJPROP_TEXT, text);
+   ObjectSetString(0, n, OBJPROP_FONT, "Arial");
+   ObjectSetInteger(0, n, OBJPROP_FONTSIZE, 11);
+   ObjectSetInteger(0, n, OBJPROP_COLOR, clrWhite);
+   ObjectSetInteger(0, n, OBJPROP_BGCOLOR, bg);
+   ObjectSetInteger(0, n, OBJPROP_BORDER_COLOR, clrWhite);
+   ObjectSetInteger(0, n, OBJPROP_STATE, false);
+   ObjectSetInteger(0, n, OBJPROP_SELECTABLE, false);
+   ObjectSetInteger(0, n, OBJPROP_HIDDEN, true);
+   ObjectSetInteger(0, n, OBJPROP_ZORDER, 10);
+  }
+
+void Edt(string n, string text, int x, int y, int w, int h)
+  {
+   if(ObjectFind(0, n) < 0) ObjectCreate(0, n, OBJ_EDIT, 0, 0, 0);
+   ObjectSetInteger(0, n, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+   ObjectSetInteger(0, n, OBJPROP_XDISTANCE, x);
+   ObjectSetInteger(0, n, OBJPROP_YDISTANCE, y);
+   ObjectSetInteger(0, n, OBJPROP_XSIZE, w);
+   ObjectSetInteger(0, n, OBJPROP_YSIZE, h);
+   ObjectSetString(0, n, OBJPROP_TEXT, text);
+   ObjectSetString(0, n, OBJPROP_FONT, "Arial");
+   ObjectSetInteger(0, n, OBJPROP_FONTSIZE, 11);
+   ObjectSetInteger(0, n, OBJPROP_ALIGN, ALIGN_CENTER);
+   ObjectSetInteger(0, n, OBJPROP_COLOR, C'70,70,70');
+   ObjectSetInteger(0, n, OBJPROP_BGCOLOR, clrWhite);
+   ObjectSetInteger(0, n, OBJPROP_BORDER_COLOR, clrWhite);
+   ObjectSetInteger(0, n, OBJPROP_READONLY, false);
+   ObjectSetInteger(0, n, OBJPROP_SELECTABLE, false);
+   ObjectSetInteger(0, n, OBJPROP_HIDDEN, true);
+   ObjectSetInteger(0, n, OBJPROP_ZORDER, 10);
+  }
+//+------------------------------------------------------------------+
