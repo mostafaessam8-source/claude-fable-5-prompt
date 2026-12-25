@@ -402,6 +402,12 @@ NewsMinutesAfter,2=0
 NewsMinutesAfter,3=0
 _g11====== DASHBOARD =====
 ShowDashboard=true
+DetailedDashboard=false
+PanelStartHour=0
+PanelEndHour=0
+PanelTPPoints=0
+PanelSLPoints=0
+PanelLot=0.01
 ShowDashboard,F=0
 ShowDashboard,1=1
 ShowDashboard,2=0

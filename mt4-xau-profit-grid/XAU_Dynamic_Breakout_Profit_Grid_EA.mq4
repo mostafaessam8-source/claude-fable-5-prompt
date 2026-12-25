@@ -187,6 +187,12 @@ input int               NewsMinutesAfter            = 15;           // Minutes a
 
 input string            _g11 = "===== DASHBOARD =====";
 input bool              ShowDashboard               = true;         // Show the dashboard
+input bool              DetailedDashboard           = false;        // false = control panel, true = statistics panel
+input int               PanelStartHour              = 0;            // Control panel: start hour (0 and 0 = all day)
+input int               PanelEndHour                = 0;            // Control panel: end hour
+input int               PanelTPPoints               = 0;            // Control panel: TP in points (0 = EA setting)
+input int               PanelSLPoints               = 0;            // Control panel: SL in points (0 = EA setting)
+input double            PanelLot                    = 0.01;         // Control panel: lot of Open Buy / Open Sell
 input int               PanelX                      = 10;           // Panel X
 input int               PanelY                      = 22;           // Panel Y
 
@@ -255,6 +261,13 @@ double   d_slipSum = 0;                          // price, summed over full stop
 datetime g_diagFrom = 0;                         // diagnosis counts trades closed after this time
 double   d_costs = 0;                            // commission + swap today
 
+//--- control panel state
+bool     g_allow[2];               // Trade Buy / Trade Sell: first entries of that direction allowed
+bool     g_pause[2];               // Pause Buy / Pause Sell: no new orders of that direction at all
+int      g_pStartH = 0, g_pEndH = 0;
+int      g_pTP = 0, g_pSL = 0;     // points, 0 = use the EA inputs
+double   g_pLot = 0.01;
+
 double   g_dpt = 0;                // daily profit target % in use (dashboard value)
 double   g_rangeUnit = 0;         // adaptive distance unit (average candle range)
 
@@ -312,6 +325,11 @@ double ValuePerPrice()
    if(ts <= 0 || tv <= 0) return 0;
    return tv / ts;
   }
+
+// stop-loss / take-profit distance of new orders: the control panel value (points) when
+// it is set, otherwise the EA inputs
+double SLDist() { return (g_pSL > 0) ? g_pSL * Point : Dst(InitialStopLoss); }
+double TPDist() { return (g_pTP > 0) ? g_pTP * Point : Dst(TakeProfit); }
 
 int Today() { return (int)(TimeCurrent() / 86400); }
 
@@ -399,12 +417,12 @@ int SendPending(int type, double price, double lot, string comment)
       if(buy  && p < Ask + minD) p = Ask + minD;
       if(!buy && p > Bid - minD) p = Bid - minD;
       p = NP(p);
-      double slD = MathMax(Dst(InitialStopLoss), StopLvl() + Point);
+      double slD = MathMax(SLDist(), StopLvl() + Point);
       double sl  = NP(buy ? p - slD : p + slD);
       double tp  = 0;
-      if(TakeProfit > 0)
+      if(TPDist() > 0)
         {
-         double tpD = MathMax(Dst(TakeProfit), StopLvl() + Point);
+         double tpD = MathMax(TPDist(), StopLvl() + Point);
          tp = NP(buy ? p + tpD : p - tpD);
         }
       ResetLastError();
@@ -418,6 +436,37 @@ int SendPending(int type, double price, double lot, string comment)
       Sleep(RetryDelayMs);
      }
    g_sendBlockUntil = GetTickCount() + 2000;
+   return -1;
+  }
+
+// market order from the control panel; it gets the EA magic number, so break-even,
+// trailing and the grid manage it like any other position
+int OpenMarket(int type, double lot)
+  {
+   bool buy = (type == OP_BUY);
+   lot = NormLot(lot);
+   if(!MarginOK(type, lot)) return -1;
+   for(int attempt = 0; attempt < MathMax(1, MaxRetries); attempt++)
+     {
+      if(!TradeReady()) { g_lastError = "trading not allowed / context busy"; break; }
+      double price = buy ? Ask : Bid;
+      double slD = MathMax(SLDist(), StopLvl() + Point);
+      double sl  = NP(buy ? Bid - slD : Ask + slD);
+      double tp  = 0;
+      if(TPDist() > 0)
+        {
+         double tpD = MathMax(TPDist(), StopLvl() + Point);
+         tp = NP(buy ? Ask + tpD : Bid - tpD);
+        }
+      ResetLastError();
+      int ticket = OrderSend(Symbol(), type, lot, NP(price), Slippage, sl, tp, "XDG manual", MagicNumber, 0,
+                             (buy ? clrDodgerBlue : clrOrangeRed));
+      if(ticket > 0) return ticket;
+      int err = GetLastError();
+      LogError((buy ? "Open Buy" : "Open Sell"), err);
+      if(!Retryable(err)) break;
+      Sleep(RetryDelayMs);
+     }
    return -1;
   }
 
@@ -586,7 +635,7 @@ double LotFor(int n)
    if(LotMode == LOT_LINEAR) lot = InitialLot + n * LotIncrement;
    if(LotMode == LOT_RISK)
      {
-      double perLot = Dst(InitialStopLoss) * ValuePerPrice();
+      double perLot = SLDist() * ValuePerPrice();
       if(perLot > 0) lot = AccountBalance() * RiskPercent / 100.0 / perLot;
      }
    return NormLot(lot);
@@ -816,6 +865,11 @@ void UpdateSession()
       g_sessionOK  = false;
       g_sessionTxt = "Friday close protection";
      }
+   if(g_pStartH != g_pEndH && !InWindow(srvMin, g_pStartH * 60, g_pEndH * 60))
+     {
+      g_sessionOK  = false;
+      g_sessionTxt = StringFormat("Outside panel hours %d-%d", g_pStartH, g_pEndH);
+     }
    if(EnableNewsBlackout)
      {
       for(int i = 0; i < ArraySize(g_newsMin); i++)
@@ -1013,7 +1067,7 @@ void ManagePending(int sd, bool hardOK, bool softOK, bool cooldown)
    //--- this direction has positions: the pending order is the next grid level
    if(S[sd].n > 0)
      {
-      if(!hardOK || !GridConditionsOK(sd))
+      if(!hardOK || g_pause[sd] || !GridConditionsOK(sd))
         {
          if(S[sd].pend > 0) DeletePending(S[sd].pend);
          return;
@@ -1035,7 +1089,7 @@ void ManagePending(int sd, bool hardOK, bool softOK, bool cooldown)
      }
 
    //--- this direction is empty: initial / opposite breakout order
-   bool allowed = hardOK && (buy ? g_stBuy : g_stSell) && (buy ? g_trBuy : g_trSell);
+   bool allowed = hardOK && (buy ? g_stBuy : g_stSell) && (buy ? g_trBuy : g_trSell) && g_allow[sd] && !g_pause[sd];
    if(S[opp].n > 0 && TradingMode == TM_SINGLE) allowed = false;   // single direction only
    if(!allowed)
      {
@@ -1070,10 +1124,10 @@ void ManagePending(int sd, bool hardOK, bool softOK, bool cooldown)
    double minD = StopLvl() + Point;
    if(buy  && desired < Ask + minD) desired = NP(Ask + minD);
    if(!buy && desired > Bid - minD) desired = NP(Bid - minD);
-   double slD = MathMax(Dst(InitialStopLoss), StopLvl() + Point);
+   double slD = MathMax(SLDist(), StopLvl() + Point);
    double sl  = NP(buy ? desired - slD : desired + slD);
    double tp  = 0;
-   if(TakeProfit > 0) tp = NP(buy ? desired + Dst(TakeProfit) : desired - Dst(TakeProfit));
+   if(TPDist() > 0) tp = NP(buy ? desired + TPDist() : desired - TPDist());
 
    g_lastPendMod[sd] = GetTickCount();
    ModifyOrder(S[sd].pend, desired, sl, tp, "Pending move");
@@ -1151,6 +1205,20 @@ void Engine()
 //+------------------------------------------------------------------+
 //| PERSISTENCE                                                      |
 //+------------------------------------------------------------------+
+// a control panel value is kept across restarts until its input is changed in the settings window
+void SavePanelVal(string name, double value, double inputValue)
+  {
+   GlobalVariableSet(GV(name), value);
+   GlobalVariableSet(GV(name + "_in"), inputValue);
+  }
+
+double LoadPanelVal(string name, double inputValue)
+  {
+   if(IsTesting() || !GlobalVariableCheck(GV(name)) || !GlobalVariableCheck(GV(name + "_in"))) return inputValue;
+   if(MathAbs(GlobalVariableGet(GV(name + "_in")) - inputValue) > 0.0000001) return inputValue;
+   return GlobalVariableGet(GV(name));
+  }
+
 void SaveState()
   {
    if(IsTesting()) return;
@@ -1162,6 +1230,15 @@ void SaveState()
    GlobalVariableSet(GV("ddmax"),   g_ddMax);
    GlobalVariableSet(GV("lossrst"), (double)g_lossResetTime);
    GlobalVariableSet(GV("diagfrom"), (double)g_diagFrom);
+   SavePanelVal("allowB", g_allow[0] ? 1 : 0, 1);
+   SavePanelVal("allowS", g_allow[1] ? 1 : 0, 1);
+   SavePanelVal("pauseB", g_pause[0] ? 1 : 0, 0);
+   SavePanelVal("pauseS", g_pause[1] ? 1 : 0, 0);
+   SavePanelVal("pSH",  g_pStartH, PanelStartHour);
+   SavePanelVal("pEH",  g_pEndH,   PanelEndHour);
+   SavePanelVal("pTP",  g_pTP,     PanelTPPoints);
+   SavePanelVal("pSL",  g_pSL,     PanelSLPoints);
+   SavePanelVal("pLot", g_pLot,    PanelLot);
    GlobalVariableSet(GV("dpt"),     g_dpt);
    GlobalVariableSet(GV("dptin"),   DailyProfitTargetPercent);
    GlobalVariableSet(GV("bpk0"),    g_basketPeak[0]);
@@ -1172,6 +1249,15 @@ void LoadState()
   {
    g_trading    = StartTradingOnLoad;
    g_dpt        = DailyProfitTargetPercent;
+   g_allow[0]   = (LoadPanelVal("allowB", 1) > 0.5);
+   g_allow[1]   = (LoadPanelVal("allowS", 1) > 0.5);
+   g_pause[0]   = (LoadPanelVal("pauseB", 0) > 0.5);
+   g_pause[1]   = (LoadPanelVal("pauseS", 0) > 0.5);
+   g_pStartH    = (int)LoadPanelVal("pSH", PanelStartHour);
+   g_pEndH      = (int)LoadPanelVal("pEH", PanelEndHour);
+   g_pTP        = (int)LoadPanelVal("pTP", PanelTPPoints);
+   g_pSL        = (int)LoadPanelVal("pSL", PanelSLPoints);
+   g_pLot       = LoadPanelVal("pLot", PanelLot);
    // the dashboard value is kept until the input itself is changed in the settings window
    if(!IsTesting() && GlobalVariableCheck(GV("dpt")) && GlobalVariableCheck(GV("dptin")) &&
       MathAbs(GlobalVariableGet(GV("dptin")) - DailyProfitTargetPercent) < 0.0001)
@@ -1277,6 +1363,11 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
       SetDailyTarget(StringToDouble(ObjectGetString(0, sparam, OBJPROP_TEXT)));
       return;
      }
+   if(id == CHARTEVENT_OBJECT_ENDEDIT && StringFind(sparam, pfx + "Ed") == 0)
+     {
+      PanelEdit(sparam);
+      return;
+     }
    if(id != CHARTEVENT_OBJECT_CLICK) return;
    if(StringFind(sparam, pfx) != 0)  return;
    if(ObjectGetInteger(0, sparam, OBJPROP_TYPE) != OBJ_BUTTON) return;
@@ -1310,9 +1401,50 @@ void SetDailyTarget(double v)
    ChartRedraw();
   }
 
+// a value typed into one of the control panel fields
+void PanelEdit(const string name)
+  {
+   double v = StringToDouble(ObjectGetString(0, name, OBJPROP_TEXT));
+   if(v < 0) v = 0;
+   if(name == pfx + "EdSH")  g_pStartH = (int)MathMin(v, 23);
+   if(name == pfx + "EdEH")  g_pEndH   = (int)MathMin(v, 23);
+   if(name == pfx + "EdTP")  g_pTP     = (int)v;
+   if(name == pfx + "EdSL")  g_pSL     = (int)v;
+   if(name == pfx + "EdLot") g_pLot    = NormLot(v);
+   SaveState();
+   SyncPanelEdits();
+   ChartRedraw();
+  }
+
+void SyncPanelEdits()
+  {
+   if(ObjectFind(0, pfx + "EdSH") < 0) return;
+   ObjectSetString(0, pfx + "EdSH",  OBJPROP_TEXT, IntegerToString(g_pStartH));
+   ObjectSetString(0, pfx + "EdEH",  OBJPROP_TEXT, IntegerToString(g_pEndH));
+   ObjectSetString(0, pfx + "EdTP",  OBJPROP_TEXT, IntegerToString(g_pTP));
+   ObjectSetString(0, pfx + "EdSL",  OBJPROP_TEXT, IntegerToString(g_pSL));
+   ObjectSetString(0, pfx + "EdLot", OBJPROP_TEXT, DoubleToString(g_pLot, 2));
+  }
+
 void HandleClick(const string name)
   {
    ObjectSetInteger(0, name, OBJPROP_STATE, false);
+
+   if(name == pfx + "BtnTB")      g_allow[SD_BUY]  = !g_allow[SD_BUY];
+   else if(name == pfx + "BtnTS") g_allow[SD_SELL] = !g_allow[SD_SELL];
+   else if(name == pfx + "BtnPB") g_pause[SD_BUY]  = !g_pause[SD_BUY];
+   else if(name == pfx + "BtnPS") g_pause[SD_SELL] = !g_pause[SD_SELL];
+   else if(name == pfx + "BtnOB") { Print("XAU Grid EA | OPEN BUY pressed");  OpenMarket(OP_BUY,  g_pLot); }
+   else if(name == pfx + "BtnOS") { Print("XAU Grid EA | OPEN SELL pressed"); OpenMarket(OP_SELL, g_pLot); }
+   else if(name == pfx + "BtnNew")
+     {
+      // new series: clears stops and locks, removes the old pending orders, starts again
+      g_emergency = false;
+      g_trading   = true;
+      if(g_lock != 0) ClearLock();
+      DeleteSidePendings(-1);
+      Print("XAU Grid EA | NEW SERIES pressed");
+     }
 
    if(name == pfx + "BtnStart")
      {
@@ -1369,6 +1501,101 @@ string MoneyStr(double v) { return (v >= 0 ? "+" : "-") + DoubleToString(MathAbs
 
 void BuildPanel()
   {
+   if(DetailedDashboard) BuildDetailPanel();
+   else                  BuildControlPanel();
+  }
+
+void RefreshPanel()
+  {
+   if(ObjectFind(0, pfx + "Bg") < 0) BuildPanel();
+   if(DetailedDashboard) RefreshDetailPanel();
+   else                  RefreshControlPanel();
+  }
+
+//--- control panel (compact) -----------------------------------------
+#define CP_W      246
+#define CP_BG     C'222,222,222'
+#define CP_BLUE   C'0,0,255'
+#define CP_RED    C'255,0,0'
+#define CP_GREEN  C'0,128,0'
+#define CP_PURPLE C'153,50,204'
+#define CP_GREY   C'150,150,150'
+#define CP_ORANGE C'255,140,0'
+
+void CBtn(string n, string text, int x, int y, int w, int h, color bg)
+  {
+   Btn(n, text, x, y, w, h, bg, clrWhite, 11);
+   ObjectSetString(0, n, OBJPROP_FONT, "Arial");
+   ObjectSetInteger(0, n, OBJPROP_BORDER_COLOR, clrWhite);
+  }
+
+void CEdt(string n, string text, int x, int y, int w, int h)
+  {
+   Edt(n, text, x, y, w, h);
+   ObjectSetString(0, n, OBJPROP_FONT, "Arial");
+   ObjectSetInteger(0, n, OBJPROP_FONTSIZE, 11);
+   ObjectSetInteger(0, n, OBJPROP_COLOR, C'70,70,70');
+   ObjectSetInteger(0, n, OBJPROP_BGCOLOR, clrWhite);
+   ObjectSetInteger(0, n, OBJPROP_BORDER_COLOR, clrWhite);
+  }
+
+void BuildControlPanel()
+  {
+   ObjectsDeleteAll(0, pfx);
+   int x = PanelX, y = PanelY;
+   Rect(pfx + "Bg", x, y, CP_W, 410, CP_BG, clrWhite);
+   Rect(pfx + "Hd", x, y, CP_W, 44, CP_BLUE, clrWhite);
+   Lbl(pfx + "Title", "XAU Profit Grid", x + 42, y + 8, clrWhite, 16, "Arial");
+   Lbl(pfx + "Time", "Time Terminal:", x + 8, y + 52, CP_BLUE, 11, "Arial");
+   Lbl(pfx + "PB",   "Buy profit: 0",  x + 8, y + 82, CP_BLUE, 11, "Arial");
+   Lbl(pfx + "PS",   "Sell profit: 0", x + 8, y + 106, CP_BLUE, 11, "Arial");
+
+   CBtn(pfx + "BtnTB", "Trade Buy",  x + 8,   y + 138, 112, 34, CP_RED);
+   CBtn(pfx + "BtnTS", "Trade Sell", x + 126, y + 138, 112, 34, CP_RED);
+   CBtn(pfx + "BtnPB", "Pause Buy",  x + 8,   y + 178, 112, 34, CP_GREEN);
+   CBtn(pfx + "BtnPS", "Pause Sell", x + 126, y + 178, 112, 34, CP_GREEN);
+
+   Lbl(pfx + "LSH", "Start Hour", x + 18,  y + 220, C'110,110,110', 11, "Arial");
+   Lbl(pfx + "LEH", "End Hour",   x + 142, y + 220, C'110,110,110', 11, "Arial");
+   CEdt(pfx + "EdSH", "0", x + 8,   y + 244, 112, 30);
+   CEdt(pfx + "EdEH", "0", x + 126, y + 244, 112, 30);
+
+   Lbl(pfx + "LTP", "TP:", x + 10,  y + 290, C'110,110,110', 11, "Arial");
+   CEdt(pfx + "EdTP", "0", x + 46,  y + 284, 74, 30);
+   Lbl(pfx + "LSL", "SL:", x + 130, y + 290, C'110,110,110', 11, "Arial");
+   CEdt(pfx + "EdSL", "0", x + 164, y + 284, 74, 30);
+
+   CBtn(pfx + "BtnCloseBuy",  "Close Buy",  x + 8,   y + 326, 112, 34, CP_PURPLE);
+   CBtn(pfx + "BtnCloseSell", "Close Sell", x + 126, y + 326, 112, 34, CP_PURPLE);
+   CBtn(pfx + "BtnNew",       "New Series", x + 8,   y + 366, 230, 36, CP_GREEN);
+
+   CBtn(pfx + "BtnOB", "Open Buy",  x,       y + 420, 90, 30, CP_PURPLE);
+   CEdt(pfx + "EdLot", "0.01",      x + 92,  y + 420, 62, 30);
+   CBtn(pfx + "BtnOS", "Open Sell", x + 156, y + 420, 90, 30, CP_PURPLE);
+   Lbl(pfx + "CStat", " ", x, y + 456, clrSilver, 8, "Arial");
+   SyncPanelEdits();
+   ChartRedraw();
+  }
+
+void RefreshControlPanel()
+  {
+   ObjectSetString(0, pfx + "Time", OBJPROP_TEXT, "Time Terminal: " + TimeToString(TimeCurrent(), TIME_SECONDS));
+   ObjectSetString(0, pfx + "PB", OBJPROP_TEXT, "Buy profit: "  + DoubleToString(S[SD_BUY].pnl, 2));
+   ObjectSetString(0, pfx + "PS", OBJPROP_TEXT, "Sell profit: " + DoubleToString(S[SD_SELL].pnl, 2));
+   // Trade: red = entries allowed, grey = switched off.  Pause: green = running, orange = paused.
+   ObjectSetInteger(0, pfx + "BtnTB", OBJPROP_BGCOLOR, (g_allow[SD_BUY]  ? CP_RED : CP_GREY));
+   ObjectSetInteger(0, pfx + "BtnTS", OBJPROP_BGCOLOR, (g_allow[SD_SELL] ? CP_RED : CP_GREY));
+   ObjectSetInteger(0, pfx + "BtnPB", OBJPROP_BGCOLOR, (g_pause[SD_BUY]  ? CP_ORANGE : CP_GREEN));
+   ObjectSetInteger(0, pfx + "BtnPS", OBJPROP_BGCOLOR, (g_pause[SD_SELL] ? CP_ORANGE : CP_GREEN));
+   ObjectSetString(0, pfx + "BtnPB", OBJPROP_TEXT, (g_pause[SD_BUY]  ? "Resume Buy"  : "Pause Buy"));
+   ObjectSetString(0, pfx + "BtnPS", OBJPROP_TEXT, (g_pause[SD_SELL] ? "Resume Sell" : "Pause Sell"));
+   ObjectSetString(0, pfx + "CStat", OBJPROP_TEXT, g_status + (g_lastError == "" ? "" : "  |  " + StringSubstr(g_lastError, 0, 40)));
+   ChartRedraw();
+  }
+
+//--- detailed statistics panel ---------------------------------------
+void BuildDetailPanel()
+  {
    ObjectsDeleteAll(0, pfx);
    int x = PanelX, y = PanelY, w = PANEL_W;
    int hRows  = ROWS * ROW_H + 12;
@@ -1419,9 +1646,8 @@ void Row(int i, string text, color clr)
    ObjectSetInteger(0, n, OBJPROP_COLOR, clr);
   }
 
-void RefreshPanel()
+void RefreshDetailPanel()
   {
-   if(ObjectFind(0, pfx + "Bg") < 0) BuildPanel();
    RefreshRates();
    double floating = S[SD_BUY].pnl + S[SD_SELL].pnl;
    double spread   = Ask - Bid;

@@ -89,5 +89,11 @@ NewsMinutesBefore=15
 NewsMinutesAfter=15
 _g11====== DASHBOARD =====
 ShowDashboard=true
+DetailedDashboard=false
+PanelStartHour=0
+PanelEndHour=0
+PanelTPPoints=0
+PanelSLPoints=0
+PanelLot=0.01
 PanelX=10
 PanelY=22
