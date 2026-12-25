@@ -48,6 +48,15 @@ input int             ATRPeriod            = 14;          // ATR mode: period
 input ENUM_TIMEFRAMES ATRTimeframe         = PERIOD_H1;   // ATR mode: timeframe
 input int             IncreaseTPPerOrder   = 10;          // TP increase per order of the other direction (points)
 
+input string          _m2b = "===== FIRST ORDER: TREND ANALYSIS =====";
+input bool            UseTrendEntry        = true;        // First order only in the trend direction
+input ENUM_TIMEFRAMES TrendTimeframe       = PERIOD_H1;   // Timeframe of the analysis
+input int             TrendFastMA          = 50;          // Fast EMA
+input int             TrendSlowMA          = 200;         // Slow EMA
+input bool            TrendUseADX          = true;        // Require a strong trend (ADX)
+input int             TrendADXPeriod       = 14;          // ADX period
+input double          TrendADXMinimum      = 20.0;        // Minimum ADX
+
 input string          _m3 = "===== LAST CYCLE =====";
 input int             LastCycleStep        = 300;         // Step between orders when cycling is not possible (points)
 input ENUM_STEP_MODE  StepWorkMode         = STEP_LAST_CYCLE; // Step mode
@@ -181,6 +190,32 @@ bool InHours()
   }
 
 bool SideAllowed(int sd) { return (g_allow[sd] && !g_pause[sd] && InHours() && SpreadOK()); }
+
+// Market analysis on closed candles of TrendTimeframe.
+//   up   : fast EMA above slow EMA, price above the fast EMA, +DI above -DI
+//   down : the opposite
+// With TrendUseADX the ADX must also show a strong trend. Returns 1, -1 or 0 (no clear trend).
+int TrendDir()
+  {
+   double fast = iMA(Symbol(), TrendTimeframe, TrendFastMA, 0, MODE_EMA, PRICE_CLOSE, 1);
+   double slow = iMA(Symbol(), TrendTimeframe, TrendSlowMA, 0, MODE_EMA, PRICE_CLOSE, 1);
+   double c    = iClose(Symbol(), TrendTimeframe, 1);
+   if(fast <= 0 || slow <= 0 || c <= 0) return 0;
+   double pdi = iADX(Symbol(), TrendTimeframe, TrendADXPeriod, PRICE_CLOSE, MODE_PLUSDI, 1);
+   double mdi = iADX(Symbol(), TrendTimeframe, TrendADXPeriod, PRICE_CLOSE, MODE_MINUSDI, 1);
+   if(TrendUseADX && iADX(Symbol(), TrendTimeframe, TrendADXPeriod, PRICE_CLOSE, MODE_MAIN, 1) < TrendADXMinimum) return 0;
+   if(fast > slow && c > fast && pdi > mdi) return 1;
+   if(fast < slow && c < fast && pdi < mdi) return -1;
+   return 0;
+  }
+
+// may a NEW first order of this direction be opened now?
+bool TrendAllows(int sd)
+  {
+   if(!UseTrendEntry) return true;
+   int td = TrendDir();
+   return (sd == SD_BUY) ? (td == 1) : (td == -1);
+  }
 
 // base take-profit distance in points
 double BaseTP()
@@ -341,7 +376,8 @@ void Strategy()
      {
       int opp2 = 1 - sd2;
       if(g_cnt[sd2] == 0 || g_cnt[sd2] >= MaxOrdersPerSide || LastCycleStep <= 0) continue;
-      bool cyclingPossible = (g_newSeries && SideAllowed(opp2));
+      // the other direction can only cycle if it is open, or the trend lets it open
+      bool cyclingPossible = (g_newSeries && SideAllowed(opp2) && (g_cnt[opp2] > 0 || TrendAllows(opp2)));
       if(cyclingPossible && StepWorkMode != STEP_ALWAYS) continue;
       if(g_pause[sd2] || !g_allow[sd2] || !SpreadOK()) continue;
       double against = (sd2 == SD_BUY) ? g_lastPrice[sd2] - Ask : Bid - g_lastPrice[sd2];
@@ -356,6 +392,7 @@ void Strategy()
    for(int sd3 = 0; sd3 < 2; sd3++)
      {
       if(g_cnt[sd3] > 0 || !g_newSeries || !SideAllowed(sd3)) continue;
+      if(!TrendAllows(sd3)) continue;   // first orders follow the trend; no trend = wait
       SendMarket(sd3 == SD_BUY ? OP_BUY : OP_SELL, BaseLot());
       Scan();
      }
@@ -438,8 +475,13 @@ void OnTick()
    else if(!g_newSeries)  g_status = "New series OFF - finishing";
    else if(!InHours())    g_status = "Outside trading hours";
    else if(!SpreadOK())   g_status = "Spread too high";
-   else g_status = StringFormat("B %d x %.2f  S %d x %.2f  TP %.0f/%.0f", g_cnt[0], g_lots[0], g_cnt[1], g_lots[1],
-                                TPFor(SD_BUY), TPFor(SD_SELL));
+   else
+     {
+      int td = UseTrendEntry ? TrendDir() : 0;
+      g_status = StringFormat("B %d x %.2f  S %d x %.2f  TP %.0f/%.0f", g_cnt[0], g_lots[0], g_cnt[1], g_lots[1],
+                              TPFor(SD_BUY), TPFor(SD_SELL));
+      if(UseTrendEntry) g_status += (td == 1 ? "  trend UP" : (td == -1 ? "  trend DOWN" : "  no trend - waiting"));
+     }
    if(ShowPanel) RefreshPanel();
   }
 
