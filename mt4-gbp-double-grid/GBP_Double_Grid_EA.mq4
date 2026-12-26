@@ -74,6 +74,11 @@ input double          DecayPower           = 1.0;         // 1 = steady, above 1
 input int             DecayMaxLossPoints   = 0;           // Lowest level below break-even (0 = no limit)
 input bool            DecayResetOnTrendReturn = true;     // Trend back with the basket: TP returns to normal
 
+input string          _m2d = "===== DRAWDOWN REDUCTION =====";
+input bool            EnableDDReduction    = true;        // Close the first and the last order together in profit
+input int             DDReductionFromOrder = 4;           // Active from this number of orders in a direction
+input double          DDReductionProfitPercent = 10.0;    // Net profit kept, as % of the last order's profit
+
 input string          _m3 = "===== LAST CYCLE =====";
 input int             LastCycleStep        = 300;         // Step between orders when cycling is not possible (points)
 input ENUM_STEP_MODE  StepWorkMode         = STEP_LAST_CYCLE; // Step mode
@@ -121,6 +126,8 @@ string   pfx = "GDG_";
 int      g_cnt[2];
 double   g_lots[2], g_sumLP[2], g_pnl[2], g_lastLot[2], g_lastPrice[2];
 datetime g_lastTime[2];
+int      g_firstTicket[2], g_lastTicket[2];
+double   g_firstPnl[2], g_lastPnl[2];   // profit of the oldest / newest order
 double   g_firstLot[2];            // lot of the oldest order of each direction
 datetime g_firstTime[2];
 double   g_slPrice[2];             // stop loss nearest to the market per direction (0 = none)
@@ -354,6 +361,7 @@ void Scan()
       g_cnt[k] = 0; g_lots[k] = 0; g_sumLP[k] = 0; g_pnl[k] = 0;
       g_lastLot[k] = 0; g_lastPrice[k] = 0; g_lastTime[k] = 0; g_slPrice[k] = 0;
       g_firstLot[k] = 0; g_firstTime[k] = 0;
+      g_firstTicket[k] = 0; g_lastTicket[k] = 0; g_firstPnl[k] = 0; g_lastPnl[k] = 0;
      }
    for(int i = OrdersTotal() - 1; i >= 0; i--)
      {
@@ -368,6 +376,8 @@ void Scan()
         {
          g_firstTime[t] = OrderOpenTime();
          g_firstLot[t]  = OrderLots();
+         g_firstTicket[t] = OrderTicket();
+         g_firstPnl[t]    = OrderProfit() + OrderSwap() + OrderCommission();
         }
       double osl = OrderStopLoss();
       if(osl > 0)
@@ -379,6 +389,8 @@ void Scan()
         {
          g_lastTime[t]  = OrderOpenTime();
          g_lastLot[t]   = OrderLots();
+         g_lastTicket[t] = OrderTicket();
+         g_lastPnl[t]    = OrderProfit() + OrderSwap() + OrderCommission();
          g_lastPrice[t] = OrderOpenPrice();
         }
      }
@@ -462,6 +474,27 @@ void Strategy()
       SaveState();
       Scan();
       return;
+     }
+
+   //--- 0. drawdown reduction: once a basket is large, its newest order (the biggest lot,
+   //       first to turn profitable on a pullback) is closed together with its oldest
+   //       order (the furthest from price) as soon as the pair nets a small profit.
+   //       The basket gets two orders smaller without waiting for a full recovery.
+   if(EnableDDReduction)
+     {
+      for(int r = 0; r < 2; r++)
+        {
+         if(g_cnt[r] < MathMax(DDReductionFromOrder, 2)) continue;
+         if(g_firstTicket[r] == 0 || g_lastTicket[r] == 0 || g_firstTicket[r] == g_lastTicket[r]) continue;
+         double net = g_firstPnl[r] + g_lastPnl[r];
+         if(g_lastPnl[r] <= 0 || net <= 0) continue;
+         if(net < g_lastPnl[r] * DDReductionProfitPercent / 100.0) continue;
+         Print("GBP Double Grid EA | drawdown reduction ", (r == SD_BUY ? "BUY" : "SELL"), ": closing last #", g_lastTicket[r],
+               " (", DoubleToString(g_lastPnl[r], 2), ") with first #", g_firstTicket[r], " (", DoubleToString(g_firstPnl[r], 2), ")");
+         // the profitable order first, so a failed second close never leaves a realised loss alone
+         if(ClosePosition(g_lastTicket[r])) ClosePosition(g_firstTicket[r]);
+         Scan();
+        }
      }
 
    //--- 1. take profit of a direction: close it, then enlarge the other direction
