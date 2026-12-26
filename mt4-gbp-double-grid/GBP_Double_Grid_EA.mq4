@@ -101,7 +101,9 @@ input int             Slippage             = 10;          // Maximum slippage (p
 input int             MaxSpreadPoints      = 30;          // Maximum spread (points, 0 = off)
 input double          MaximumLot           = 1.0;         // Maximum size of one order
 input int             MaxOrdersPerSide     = 10;          // Maximum number of orders of one type
-input double          MaxDrawdownPercent   = 30.0;        // Close everything and stop at this equity loss % (0 = off)
+input bool            EnableMaxDrawdown    = true;        // Equity protection on / off
+input double          MaxDrawdownPercent   = 30.0;        // Close everything at this equity loss %
+input bool            StopAfterMaxDrawdown = true;        // true = stop trading after it, false = start a new series
 
 input string          _m5 = "===== ADVISOR =====";
 input int             MagicNumber          = 481955;      // Magic number
@@ -648,15 +650,24 @@ void Strategy()
    //--- equity protection
    double eq = AccountEquity();
    if(g_cnt[0] + g_cnt[1] == 0 || eq > g_peakEquity) g_peakEquity = MathMax(eq, (g_cnt[0] + g_cnt[1] == 0 ? eq : g_peakEquity));
-   if(MaxDrawdownPercent > 0 && g_peakEquity > 0 && (g_peakEquity - eq) / g_peakEquity * 100.0 >= MaxDrawdownPercent &&
+   if(EnableMaxDrawdown && MaxDrawdownPercent > 0 && g_peakEquity > 0 && (g_peakEquity - eq) / g_peakEquity * 100.0 >= MaxDrawdownPercent &&
       g_cnt[0] + g_cnt[1] > 0)
      {
       Print("GBP Double Grid EA | equity protection: closing everything");
       CloseSide(-1);
       CloseHedge(SD_BUY);
       CloseHedge(SD_SELL);
-      g_newSeries = false;
-      g_lastError = "equity protection hit - press New Series";
+      if(StopAfterMaxDrawdown)
+        {
+         g_newSeries = false;
+         g_lastError = "equity protection hit - press New Series";
+        }
+      else
+        {
+         // keep trading: the drawdown is measured again from the equity that is left
+         g_lastError  = "equity protection hit - new series started";
+         g_peakEquity = AccountEquity();
+        }
       SaveState();
       Scan();
       return;
