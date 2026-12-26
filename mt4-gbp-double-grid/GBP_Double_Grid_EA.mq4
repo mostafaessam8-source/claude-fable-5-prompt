@@ -94,6 +94,7 @@ input double          HedgeReentryATR      = 0.5;         // After a trailing ex
 input int             HedgeMaxReentries    = 5;           // Maximum such re-entries per basket
 input int             HedgeTrailStartPoints = 150;        // Profit that starts the trailing stop (points)
 input int             HedgeTrailDistancePoints = 150;     // Trailing distance (points)
+input bool            PauseBasketWhileHedged = true;      // No new basket orders while its hedge is open
 input double          HedgeMaxLotPercent   = 100.0;       // All hedge orders together: at most this % of the basket's lots
 input double          HedgeAddLotFactor    = 1.0;         // Each added hedge order is this x the one before (1 = same lot)
 input bool            HedgeNoAddAfterTrail = true;        // No more hedge orders once the trailing stop has started
@@ -834,7 +835,7 @@ void Strategy()
       g_cycleBar = Time[0];
       Scan();
       // the direction that is still open gets one more, larger order
-      if(inProfit && g_newSeries && g_cnt[opp] > 0 && g_cnt[opp] < MaxOrdersPerSide && SideAllowed(opp) && SideAllowed(sd))
+      if(inProfit && g_newSeries && !(PauseBasketWhileHedged && h_cnt[opp] > 0) && g_cnt[opp] > 0 && g_cnt[opp] < MaxOrdersPerSide && SideAllowed(opp) && SideAllowed(sd))
         {
          SendMarket(opp == SD_BUY ? OP_BUY : OP_SELL, NextLot(opp));
          Scan();
@@ -850,6 +851,8 @@ void Strategy()
       bool cyclingPossible = (g_newSeries && SideAllowed(opp2) && (g_cnt[opp2] > 0 || TrendAllows(opp2)));
       if(cyclingPossible && StepWorkMode != STEP_ALWAYS) continue;
       if(g_pause[sd2] || !g_allow[sd2] || !SpreadOK()) continue;
+      // hedged basket: its uncovered part must not grow while price runs against it
+      if(PauseBasketWhileHedged && h_cnt[sd2] > 0) continue;
       double against = (sd2 == SD_BUY) ? g_lastPrice[sd2] - Ask : Bid - g_lastPrice[sd2];
       if(OneStepPerCandle && g_lastTime[sd2] >= iTime(Symbol(), StepCandleTimeframe, 0)) continue;
       if(against >= StepDist(sd2))
@@ -974,7 +977,7 @@ void DrawLevelLines()
       LevelLine(id + "S", g_slPrice[sd], clrRed, STYLE_DASHDOT, name + " stop loss");
       // next step order against the position
       double nxt = 0;
-      if(g_cnt[sd] < MaxOrdersPerSide && LastCycleStep > 0)
+      if(g_cnt[sd] < MaxOrdersPerSide && LastCycleStep > 0 && !(PauseBasketWhileHedged && h_cnt[sd] > 0))
          nxt = buy ? g_lastPrice[sd] - StepDist(sd) : g_lastPrice[sd] + StepDist(sd);
       LevelLine(id + "N", nxt, clrGray, STYLE_DOT, name + " next step");
      }
