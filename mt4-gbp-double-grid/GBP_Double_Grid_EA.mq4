@@ -94,6 +94,7 @@ input double          HedgeReentryATR      = 0.5;         // After a trailing ex
 input int             HedgeMaxReentries    = 5;           // Maximum such re-entries per basket
 input int             HedgeTrailStartPoints = 150;        // Profit that starts the trailing stop (points)
 input int             HedgeTrailDistancePoints = 150;     // Trailing distance (points)
+input bool            CloseBasketOnHedgeTrail = true;     // Hedge leaves by its trailing stop: close its basket with it
 input bool            PauseBasketWhileHedged = true;      // No new basket orders while its hedge is open
 input double          HedgeMaxLotPercent   = 100.0;       // All hedge orders together: at most this % of the basket's lots
 input double          HedgeAddLotFactor    = 1.0;         // Each added hedge order is this x the one before (1 = same lot)
@@ -630,7 +631,17 @@ void ManageHedge()
       if(g_hedgePrev[sd] > 0 && h_cnt[sd] == 0)
         {
          g_hedgeClosed[sd] = TimeCurrent();
-         if(g_hTrailed[sd] && g_hLastSL[sd] > 0)
+         if(g_hTrailed[sd] && g_hLastSL[sd] > 0 && CloseBasketOnHedgeTrail && g_cnt[sd] > 0)
+           {
+            // the hedge held the loss while price fell and its trailing stop says the move
+            // is over: leave the basket here too, instead of standing unprotected again
+            Print("GBP Double Grid EA | hedge left by trailing at ", DoubleToString(g_hLastSL[sd], Digits), ": closing the ",
+                  (sd == SD_BUY ? "BUY" : "SELL"), " basket with it (", g_cnt[sd], " orders, ", DoubleToString(g_pnl[sd], 2), ")");
+            CloseSide(sd);
+            Scan();
+            g_reArmed[sd] = false;
+           }
+         else if(g_hTrailed[sd] && g_hLastSL[sd] > 0)
            {
             // left by its trailing stop: remember where, and come back if price moves on
             g_reArmed[sd] = true;
