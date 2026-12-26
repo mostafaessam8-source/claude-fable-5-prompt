@@ -95,7 +95,7 @@ input int             HedgeMaxReentries    = 5;           // Maximum such re-ent
 input int             HedgeTrailStartPoints = 150;        // Profit that starts the trailing stop (points)
 input int             HedgeTrailDistancePoints = 150;     // Trailing distance (points)
 input double          HedgeMaxLotPercent   = 100.0;       // All hedge orders together: at most this % of the basket's lots
-input double          HedgeAddLotFactor    = 0.5;         // Each added hedge order is this x the one before (1 = same lot)
+input double          HedgeAddLotFactor    = 1.0;         // Each added hedge order is this x the one before (1 = same lot)
 input bool            HedgeNoAddAfterTrail = true;        // No more hedge orders once the trailing stop has started
 input int             HedgeAddStepPoints   = 300;         // Reversal continues: add a hedge order every this many points
 input int             HedgeMaxOrders       = 3;           // Maximum hedge orders
@@ -573,6 +573,17 @@ double ReentryLevel(int sd)
    return (sd == SD_BUY) ? g_reExit[sd] - d : g_reExit[sd] + d;
   }
 
+// most lots the hedge of a basket may hold: the set share of the basket and, whatever
+// that share is, always at least one lot step LESS than the basket itself
+double HedgeCap(int sd)
+  {
+   double step = MarketInfo(Symbol(), MODE_LOTSTEP);
+   if(step <= 0) step = 0.01;
+   double cap = g_lots[sd] - step;
+   if(HedgeMaxLotPercent > 0) cap = MathMin(cap, g_lots[sd] * HedgeMaxLotPercent / 100.0);
+   return MathMax(MathFloor(cap / step + 0.0000001) * step, 0);
+  }
+
 int SendHedge(int type, double lot, double sl)
   {
    bool buy = (type == OP_BUY);
@@ -669,7 +680,8 @@ void ManageHedge()
             Print("GBP Double Grid EA | hedge trigger: ", (byDD ? StringFormat("drawdown %.1f%%", ddPct) : "order count + reversal"));
            }
          double lot = g_lots[sd] * HedgeLotPercent / 100.0;
-         if(HedgeMaxLotPercent > 0) lot = MathMin(lot, g_lots[sd] * HedgeMaxLotPercent / 100.0);
+         lot = MathMin(lot, HedgeCap(sd));
+         if(lot < MarketInfo(Symbol(), MODE_MINLOT)) continue;
          double open = hBuy ? Ask : Bid;
          double sl = 0;
          double slDist = HedgeStopLossPoints * g_scale * Point;
@@ -699,7 +711,7 @@ void ManageHedge()
          if(moved >= HedgeAddStepPoints * g_scale * Point)
            {
             double addLot = h_firstLot[sd] * MathPow(MathMax(HedgeAddLotFactor, 0.01), h_cnt[sd]);
-            if(HedgeMaxLotPercent > 0) addLot = MathMin(addLot, g_lots[sd] * HedgeMaxLotPercent / 100.0 - h_lots[sd]);
+            addLot = MathMin(addLot, HedgeCap(sd) - h_lots[sd]);
             if(addLot >= MarketInfo(Symbol(), MODE_MINLOT))
               {
                SendHedge(hType, addLot, h_sl[sd]);
