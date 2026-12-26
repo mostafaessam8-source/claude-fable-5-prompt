@@ -79,6 +79,17 @@ input bool            EnableDDReduction    = true;        // Close the first and
 input int             DDReductionFromOrder = 4;           // Active from this number of orders in a direction
 input double          DDReductionProfitPercent = 10.0;    // Net profit kept, as % of the last order's profit
 
+input string          _m2e = "===== REVERSAL HEDGE =====";
+input bool            EnableHedge          = true;        // Open an opposite order when a large basket is caught by a reversal
+input int             HedgeFromOrders      = 4;           // Basket size that allows the hedge
+input double          HedgeLotPercent      = 50.0;        // Hedge lot as % of the basket's total lots
+input int             HedgeStopLossPoints  = 300;         // Initial stop loss of the hedge (points, 0 = none)
+input int             HedgeTrailStartPoints = 150;        // Profit that starts the trailing stop (points)
+input int             HedgeTrailDistancePoints = 150;     // Trailing distance (points)
+input int             HedgeAddStepPoints   = 300;         // Reversal continues: add a hedge order every this many points
+input int             HedgeMaxOrders       = 3;           // Maximum hedge orders
+input bool            HedgeCloseOnDDReduction = true;     // Close the hedge when first + last order are closed
+
 input string          _m3 = "===== LAST CYCLE =====";
 input int             LastCycleStep        = 300;         // Step between orders when cycling is not possible (points)
 input ENUM_STEP_MODE  StepWorkMode         = STEP_LAST_CYCLE; // Step mode
@@ -144,6 +155,12 @@ datetime g_cycleBar = 0;
 double   g_scale = 1.0;            // factor applied to every distance given in points
 double   g_decaySec[2];            // time the trend has been against each basket (seconds)
 datetime g_lastTick = 0;
+//--- reversal hedge (orders with MagicNumber + 1), indexed by the basket they protect
+int      h_cnt[2];
+double   h_lots[2], h_pnl[2], h_firstPrice[2], h_firstLot[2], h_lastPrice[2], h_sl[2];
+datetime h_firstTime[2], h_lastTime[2];
+int      g_hedgeAtCnt[2];          // basket size when its hedge was last opened
+
 double   g_pDay = 0, g_pWeek = 0, g_pMonth = 0;   // closed profit of the account
 int      g_statTotal = -1;
 datetime g_statDay = 0;
@@ -454,6 +471,161 @@ double DecayPoints(int sd)
 // Positive = profit. It falls with time and can go below zero (close at a loss).
 double TargetPoints(int sd) { return TPFor(sd) - DecayPoints(sd); }
 
+//+------------------------------------------------------------------+
+//| REVERSAL HEDGE                                                   |
+//+------------------------------------------------------------------+
+int  HMagic() { return MagicNumber + 1; }
+bool IsHedge() { return (OrderSymbol() == Symbol() && OrderMagicNumber() == HMagic()); }
+
+// hedge orders of basket sd are orders of the OPPOSITE type
+void ScanHedge()
+  {
+   for(int k = 0; k < 2; k++)
+     {
+      h_cnt[k] = 0; h_lots[k] = 0; h_pnl[k] = 0; h_firstPrice[k] = 0; h_firstLot[k] = 0;
+      h_lastPrice[k] = 0; h_sl[k] = 0; h_firstTime[k] = 0; h_lastTime[k] = 0;
+     }
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+     {
+      if(!OrderSelect(i, SELECT_BY_POS, MODE_TRADES) || !IsHedge()) continue;
+      int t = OrderType();
+      if(t != OP_BUY && t != OP_SELL) continue;
+      int sd = 1 - t;
+      h_cnt[sd]++;
+      h_lots[sd] += OrderLots();
+      h_pnl[sd]  += OrderProfit() + OrderSwap() + OrderCommission();
+      if(h_firstTime[sd] == 0 || OrderOpenTime() < h_firstTime[sd])
+        { h_firstTime[sd] = OrderOpenTime(); h_firstPrice[sd] = OrderOpenPrice(); h_firstLot[sd] = OrderLots(); }
+      if(OrderOpenTime() >= h_lastTime[sd])
+        { h_lastTime[sd] = OrderOpenTime(); h_lastPrice[sd] = OrderOpenPrice(); }
+      double osl = OrderStopLoss();
+      if(osl > 0)
+        {
+         // unified stop: the one nearest to the market
+         if(h_sl[sd] == 0) h_sl[sd] = osl;
+         else h_sl[sd] = (t == OP_SELL) ? MathMin(h_sl[sd], osl) : MathMax(h_sl[sd], osl);
+        }
+     }
+  }
+
+void CloseHedge(int sd)
+  {
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+     {
+      if(!OrderSelect(i, SELECT_BY_POS, MODE_TRADES) || !IsHedge()) continue;
+      if(OrderType() != 1 - sd) continue;
+      ClosePosition(OrderTicket());
+     }
+  }
+
+int SendHedge(int type, double lot, double sl)
+  {
+   bool buy = (type == OP_BUY);
+   lot = NormLot(lot);
+   ResetLastError();
+   if(AccountFreeMarginCheck(Symbol(), type, lot) <= 0 || GetLastError() == 134)
+     {
+      g_lastError = "hedge: not enough margin for " + DoubleToString(lot, 2);
+      return -1;
+     }
+   for(int attempt = 0; attempt < MathMax(1, MaxRetries); attempt++)
+     {
+      if(!TradeReady()) break;
+      double minD = StopLvl() + (Ask - Bid) + Point;
+      double s = sl;
+      if(s > 0 && (buy ? Bid - s < minD : s - Ask < minD)) s = NP(buy ? Bid - minD : Ask + minD);
+      ResetLastError();
+      int ticket = OrderSend(Symbol(), type, lot, NP(buy ? Ask : Bid), Slippage, (s > 0 ? NP(s) : 0), 0,
+                             OrdersComment + " hedge", HMagic(), 0, clrGold);
+      if(ticket > 0) return ticket;
+      int err = GetLastError();
+      LogError("Hedge send", err);
+      if(!Retryable(err)) break;
+      Sleep(300);
+     }
+   return -1;
+  }
+
+// has the market turned against basket sd?  (closed candle beyond the fast EMA)
+bool ReversalAgainst(int sd)
+  {
+   double fast = iMA(Symbol(), TrendTimeframe, TrendFastMA, 0, MODE_EMA, PRICE_CLOSE, 1);
+   double c    = iClose(Symbol(), TrendTimeframe, 1);
+   if(fast <= 0 || c <= 0) return false;
+   return (sd == SD_BUY) ? (c < fast) : (c > fast);
+  }
+
+void ManageHedge()
+  {
+   ScanHedge();
+   for(int sd = 0; sd < 2; sd++)
+     {
+      bool hBuy  = (sd == SD_SELL);            // a SELL basket is hedged with BUY orders
+      int  hType = hBuy ? OP_BUY : OP_SELL;
+      if(g_cnt[sd] == 0)
+        {
+         g_hedgeAtCnt[sd] = 0;
+         if(h_cnt[sd] > 0) { CloseHedge(sd); ScanHedge(); }   // the basket is gone: the hedge has no job left
+         continue;
+        }
+      if(!EnableHedge) continue;
+      double mkt = hBuy ? Bid : Ask;           // price at which the hedge would be closed
+
+      //--- first hedge order
+      if(h_cnt[sd] == 0)
+        {
+         if(g_cnt[sd] < HedgeFromOrders || g_cnt[sd] <= g_hedgeAtCnt[sd]) continue;   // once per basket size
+         if(g_pnl[sd] >= 0 || !ReversalAgainst(sd) || !SpreadOK()) continue;
+         double lot = g_lots[sd] * HedgeLotPercent / 100.0;
+         double open = hBuy ? Ask : Bid;
+         double sl = 0;
+         if(HedgeStopLossPoints > 0)
+            sl = hBuy ? open - HedgeStopLossPoints * g_scale * Point : open + HedgeStopLossPoints * g_scale * Point;
+         Print("GBP Double Grid EA | reversal hedge for ", (sd == SD_BUY ? "BUY" : "SELL"), " basket (", g_cnt[sd],
+               " orders, ", DoubleToString(g_lots[sd], 2), " lots): ", (hBuy ? "BUY " : "SELL "), DoubleToString(NormLot(lot), 2));
+         if(SendHedge(hType, lot, sl) > 0)
+           {
+            g_hedgeAtCnt[sd] = g_cnt[sd];
+            if(!IsTesting()) GlobalVariableSet(GV(sd == SD_BUY ? "hedB" : "hedS"), g_hedgeAtCnt[sd]);
+           }
+         ScanHedge();
+         continue;
+        }
+
+      //--- reversal continues: reinforce the hedge with the same lot, on the unified stop
+      if(h_cnt[sd] < HedgeMaxOrders && HedgeAddStepPoints > 0 && SpreadOK())
+        {
+         double moved = hBuy ? Ask - h_lastPrice[sd] : h_lastPrice[sd] - Bid;
+         if(moved >= HedgeAddStepPoints * g_scale * Point)
+           {
+            SendHedge(hType, h_firstLot[sd], h_sl[sd]);
+            ScanHedge();
+           }
+        }
+
+      //--- unified trailing stop for every hedge order, measured from the first one
+      double gain = hBuy ? mkt - h_firstPrice[sd] : h_firstPrice[sd] - mkt;
+      if(gain < HedgeTrailStartPoints * g_scale * Point) continue;
+      double cand = NP(hBuy ? mkt - HedgeTrailDistancePoints * g_scale * Point : mkt + HedgeTrailDistancePoints * g_scale * Point);
+      if((hBuy ? mkt - cand : cand - mkt) < StopLvl() + Point) continue;
+      for(int i = OrdersTotal() - 1; i >= 0; i--)
+        {
+         if(!OrderSelect(i, SELECT_BY_POS, MODE_TRADES) || !IsHedge() || OrderType() != hType) continue;
+         double cur = OrderStopLoss();
+         bool better = (cur == 0) || (hBuy ? cand > cur + Point * 0.5 : cand < cur - Point * 0.5);
+         if(!better) continue;
+         if(!TradeReady()) break;
+         ResetLastError();
+         if(!OrderModify(OrderTicket(), OrderOpenPrice(), cand, OrderTakeProfit(), 0, clrGold))
+           {
+            int err = GetLastError();
+            if(err != 1) LogError("Hedge SL #" + IntegerToString(OrderTicket()), err);
+           }
+        }
+     }
+   ScanHedge();
+  }
+
 double BreakEven(int sd) { return (g_lots[sd] > 0) ? g_sumLP[sd] / g_lots[sd] : 0; }
 
 //+------------------------------------------------------------------+
@@ -473,6 +645,8 @@ void Strategy()
      {
       Print("GBP Double Grid EA | equity protection: closing everything");
       CloseSide(-1);
+      CloseHedge(SD_BUY);
+      CloseHedge(SD_SELL);
       g_newSeries = false;
       g_lastError = "equity protection hit - press New Series";
       SaveState();
@@ -497,6 +671,7 @@ void Strategy()
                " (", DoubleToString(g_lastPnl[r], 2), ") with first #", g_firstTicket[r], " (", DoubleToString(g_firstPnl[r], 2), ")");
          // the profitable order first, so a failed second close never leaves a realised loss alone
          if(ClosePosition(g_lastTicket[r])) ClosePosition(g_firstTicket[r]);
+         if(HedgeCloseOnDDReduction) CloseHedge(r);
          Scan();
         }
      }
@@ -554,6 +729,9 @@ void Strategy()
       SendMarket(sd3 == SD_BUY ? OP_BUY : OP_SELL, BaseLot());
       Scan();
      }
+
+   //--- 4. reversal hedge
+   ManageHedge();
   }
 
 // closed profit of the whole account for today, this week (from Monday) and this month.
@@ -632,6 +810,10 @@ void DrawLevelLines()
       bool   buy  = (sd == SD_BUY);
       string name = buy ? "BUY" : "SELL";
       string id   = buy ? "B" : "S";
+      // reversal hedge of this basket: entry of its first order and the unified stop
+      LevelLine(id + "H",  (h_cnt[sd] > 0 ? h_firstPrice[sd] : 0), clrGold, STYLE_SOLID,
+                StringFormat("%s hedge (%d x %.2f)", name, h_cnt[sd], h_lots[sd]));
+      LevelLine(id + "HS", (h_cnt[sd] > 0 ? h_sl[sd] : 0), clrGold, STYLE_DASHDOT, name + " hedge stop");
       if(g_cnt[sd] == 0)
         {
          LevelLine(id + "E", 0, clrNONE, STYLE_SOLID, "");
@@ -702,6 +884,9 @@ void LoadState()
    g_pTP       = (int)LoadVal("pTP", FixedTPPoints);
    g_pSL       = (int)LoadVal("pSL", PanelSLPoints);
    g_pLot      = LoadVal("pLot", PanelLot);
+   g_hedgeAtCnt[0] = 0; g_hedgeAtCnt[1] = 0;
+   if(!IsTesting() && GlobalVariableCheck(GV("hedB"))) g_hedgeAtCnt[0] = (int)GlobalVariableGet(GV("hedB"));
+   if(!IsTesting() && GlobalVariableCheck(GV("hedS"))) g_hedgeAtCnt[1] = (int)GlobalVariableGet(GV("hedS"));
    g_decaySec[0] = 0; g_decaySec[1] = 0;
    if(!IsTesting() && GlobalVariableCheck(GV("decB"))) g_decaySec[0] = GlobalVariableGet(GV("decB"));
    if(!IsTesting() && GlobalVariableCheck(GV("decS"))) g_decaySec[1] = GlobalVariableGet(GV("decS"));
@@ -718,6 +903,7 @@ int OnInit()
    if(StringFind(Symbol(), "GBPUSD") < 0)
       Print("GBP Double Grid EA | note: tuned for GBPUSD, current symbol is ", Symbol());
    Scan();
+   ScanHedge();
    if(ShowPanel) { BuildPanel(); RefreshPanel(); }
    EventSetTimer(1);
    return(INIT_SUCCEEDED);
@@ -749,6 +935,9 @@ void OnTick()
       for(int k = 0; k < 2; k++)
          if(DecayPoints(k) > 0)
             g_status += StringFormat("  decay %s %.1fh -%.0f", (k == SD_BUY ? "B" : "S"), g_decaySec[k] / 3600.0, DecayPoints(k));
+      for(int h = 0; h < 2; h++)
+         if(h_cnt[h] > 0)
+            g_status += StringFormat("  hedge %s %d x %.2f %+.2f", (h == SD_BUY ? "B" : "S"), h_cnt[h], h_lots[h], h_pnl[h]);
       if(UseTrendEntry) g_status += (td == 1 ? "  trend UP" : (td == -1 ? "  trend DOWN" : "  no trend - waiting"));
      }
    DrawLevelLines();
