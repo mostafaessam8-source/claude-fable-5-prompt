@@ -83,7 +83,7 @@ input string          _m2e = "===== REVERSAL HEDGE =====";
 input bool            EnableHedge          = true;        // Open an opposite order when a large basket is caught by a reversal
 input int             HedgeFromOrders      = 4;           // Basket size that allows the hedge
 input double          HedgeDrawdownPercent = 10.0;        // Also hedge when the basket loss reaches this % of balance (0 = off)
-input double          HedgeLotPercent      = 50.0;        // Hedge lot as % of the basket's total lots
+input double          HedgeLotPercent      = 90.0;        // Hedge lot as % of the basket's total lots
 input int             HedgeStopLossPoints  = 300;         // Initial stop loss of the hedge (points, 0 = none)
 input double          HedgeStopATRMultiplier = 1.5;       // Stop is at least this x ATR (0 = points only)
 input int             HedgeTrailStepPoints = 30;          // Move the trailing stop only in steps of this size (points)
@@ -96,6 +96,10 @@ input int             HedgeTrailStartPoints = 150;        // Profit that starts 
 input int             HedgeTrailDistancePoints = 150;     // Trailing distance (points)
 input bool            HedgeProfitBank      = true;        // Bank the hedge profit; close the basket once its loss is covered by it
 input double          BankKeepPercent      = 10.0;        // Net profit kept when the basket is closed, % of the banked amount
+input bool            BankCloseOnContinue  = true;        // Hedge banked, price goes on against the basket: close the basket (no new hedge)
+input double          BankWaitHours        = 4.0;         // Hedge banked, basket still not covered after this many hours: close it (0 = wait)
+input bool            HedgeNetExposure     = true;        // Hedge only the net position (basket lots minus the opposite basket), one hedge at a time
+input int             HedgeDDMinOrders     = 2;           // Drawdown trigger needs at least this many basket orders
 input bool            EnableHedgeUnwind    = false;        // Pay off the basket's first order with part of the hedge profit
 input double          HedgeUnwindProfitPercent = 10.0;    // Hedge profit closed = loss of that order + this %
 input int             HedgeUnwindMinOrders = 2;           // Only while the basket has at least this many orders
@@ -611,12 +615,32 @@ double ReentryLevel(int sd)
 
 // most lots the hedge of a basket may hold: the set share of the basket and, whatever
 // that share is, always at least one lot step LESS than the basket itself
+// lots of a basket that nothing covers yet: with net exposure the opposite basket
+// already is a hedge for part of it
+double HedgeBase(int sd)
+  {
+   if(!HedgeNetExposure) return g_lots[sd];
+   return MathMax(g_lots[sd] - g_lots[1 - sd], 0);
+  }
+
+// the basket of an episode is given up: its loss is realised against the banked profit
+void CloseEpisode(int sd, string why)
+  {
+   Print("GBP Double Grid EA | profit bank: ", why, " - closing ", (sd == SD_BUY ? "BUY" : "SELL"), " basket (", DoubleToString(g_pnl[sd], 2),
+         ") with banked hedge profit ", DoubleToString(g_bank[sd], 2), " = net ", DoubleToString(g_pnl[sd] + g_bank[sd] + h_pnl[sd], 2));
+   CloseSide(sd);
+   CloseHedge(sd);
+   Scan();
+   ScanHedge();
+   CleanupEmpty();
+  }
+
 double HedgeCap(int sd)
   {
    double step = MarketInfo(Symbol(), MODE_LOTSTEP);
    if(step <= 0) step = 0.01;
-   double cap = g_lots[sd] - step;
-   if(HedgeMaxLotPercent > 0) cap = MathMin(cap, g_lots[sd] * HedgeMaxLotPercent / 100.0);
+   double cap = HedgeBase(sd) - step;
+   if(HedgeMaxLotPercent > 0) cap = MathMin(cap, HedgeBase(sd) * HedgeMaxLotPercent / 100.0);
    return MathMax(MathFloor(cap / step + 0.0000001) * step, 0);
   }
 
@@ -825,6 +849,13 @@ void ManageHedge()
             CleanupEmpty();
             continue;
            }
+         // the rebound did not come in time: leave while the banked profit is still whole
+         if(BankWaitHours > 0 && g_reArmed[sd] && h_cnt[sd] == 0 && g_hedgeClosed[sd] > 0 &&
+            TimeCurrent() - g_hedgeClosed[sd] >= (int)(BankWaitHours * 3600))
+           {
+            CloseEpisode(sd, StringFormat("no rebound in %.1f hours", BankWaitHours));
+            continue;
+           }
         }
       if(!EnableHedge) continue;
       double mkt = hBuy ? Bid : Ask;           // price at which the hedge would be closed
@@ -833,6 +864,7 @@ void ManageHedge()
       if(h_cnt[sd] == 0)
         {
          if(g_pnl[sd] >= 0 || !SpreadOK()) continue;
+         if(HedgeNetExposure && (h_cnt[1 - sd] > 0 || HedgeBase(sd) <= 0)) continue;   // one hedge, for the larger basket only
          double reLvl = ReentryLevel(sd);
          bool   reentry = false;
          if(reLvl > 0)
@@ -840,6 +872,11 @@ void ManageHedge()
             // the last hedge left by trailing: only a further move past its exit brings it back
             reentry = (sd == SD_BUY) ? (Bid <= reLvl) : (Ask >= reLvl);
             if(!reentry) continue;
+            if(HedgeProfitBank && BankCloseOnContinue)
+              {
+               CloseEpisode(sd, "price went on past the hedge exit " + DoubleToString(g_reExit[sd], Digits));
+               continue;
+              }
             Print("GBP Double Grid EA | hedge trigger: re-entry ", g_reCount[sd] + 1, "/", HedgeMaxReentries,
                   " (price passed the trailing exit ", DoubleToString(g_reExit[sd], Digits), ")");
            }
@@ -851,12 +888,13 @@ void ManageHedge()
             // trigger 1: large basket caught by a reversal
             bool byCount = (g_cnt[sd] >= HedgeFromOrders && ReversalAgainst(sd));
             // trigger 2: the floating loss of the basket is a set share of the balance
-            double ddPct = (AccountBalance() > 0) ? -g_pnl[sd] / AccountBalance() * 100.0 : 0;
-            bool byDD = (HedgeDrawdownPercent > 0 && ddPct >= HedgeDrawdownPercent);
+            double ddLoss = HedgeNetExposure ? -(g_pnl[0] + g_pnl[1]) : -g_pnl[sd];
+            double ddPct = (AccountBalance() > 0) ? ddLoss / AccountBalance() * 100.0 : 0;
+            bool byDD = (HedgeDrawdownPercent > 0 && ddPct >= HedgeDrawdownPercent && g_cnt[sd] >= HedgeDDMinOrders);
             if(!byCount && !byDD) continue;
             Print("GBP Double Grid EA | hedge trigger: ", (byDD ? StringFormat("drawdown %.1f%%", ddPct) : "order count + reversal"));
            }
-         double lot = g_lots[sd] * HedgeLotPercent / 100.0;
+         double lot = HedgeBase(sd) * HedgeLotPercent / 100.0;
          lot = MathMin(lot, HedgeCap(sd));
          if(lot < MarketInfo(Symbol(), MODE_MINLOT)) continue;
          double open = hBuy ? Ask : Bid;
