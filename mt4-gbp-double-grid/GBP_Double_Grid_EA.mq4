@@ -87,7 +87,11 @@ input double          HedgeLotPercent      = 50.0;        // Hedge lot as % of t
 input int             HedgeStopLossPoints  = 300;         // Initial stop loss of the hedge (points, 0 = none)
 input double          HedgeStopATRMultiplier = 1.5;       // Stop is at least this x ATR (0 = points only)
 input int             HedgeTrailStepPoints = 30;          // Move the trailing stop only in steps of this size (points)
-input int             HedgeReentryMinutes  = 60;          // Wait after a hedge closes before a new one
+input int             HedgeReentryMinutes  = 60;          // Wait after a hedge closes at its stop loss before a new one
+input double          HedgeTrailStartATR   = 1.0;         // Trailing starts after this x ATR of profit (0 = use points)
+input double          HedgeTrailDistanceATR = 1.5;        // Trailing distance x ATR (0 = use points)
+input double          HedgeReentryATR      = 0.5;         // After a trailing exit: hedge again when price passes the exit by this x ATR (0 = off)
+input int             HedgeMaxReentries    = 5;           // Maximum such re-entries per basket
 input int             HedgeTrailStartPoints = 150;        // Profit that starts the trailing stop (points)
 input int             HedgeTrailDistancePoints = 150;     // Trailing distance (points)
 input int             HedgeAddStepPoints   = 300;         // Reversal continues: add a hedge order every this many points
@@ -171,6 +175,11 @@ double   h_lots[2], h_pnl[2], h_firstPrice[2], h_firstLot[2], h_lastPrice[2], h_
 datetime h_firstTime[2], h_lastTime[2];
 datetime g_hedgeClosed[2];         // when the last hedge of a basket was closed
 int      g_hedgePrev[2];
+bool     g_hTrailed[2];            // the open hedge has had its stop trailed
+double   g_hLastSL[2];             // its last known stop = the price it leaves at
+bool     g_reArmed[2];             // a hedge left by trailing: waiting for price to move on
+double   g_reExit[2];              // the exit price of that hedge
+int      g_reCount[2];             // re-entries used for the current basket
 int      g_hedgeAtCnt[2];          // basket size when its hedge was last opened
 
 double   g_pDay = 0, g_pWeek = 0, g_pMonth = 0;   // closed profit of the account
@@ -543,6 +552,17 @@ void CloseHedge(int sd)
       if(OrderType() != 1 - sd) continue;
       ClosePosition(OrderTicket());
      }
+   g_hTrailed[sd] = false;       // closed by the EA itself: not a trailing exit
+  }
+
+double HedgeATR() { return iATR(Symbol(), ATRTimeframe, ATRPeriod, 1); }
+
+// price at which a hedge that left by trailing is opened again (0 = not waiting)
+double ReentryLevel(int sd)
+  {
+   if(!g_reArmed[sd] || HedgeReentryATR <= 0 || g_reCount[sd] >= HedgeMaxReentries) return 0;
+   double d = HedgeATR() * HedgeReentryATR;
+   return (sd == SD_BUY) ? g_reExit[sd] - d : g_reExit[sd] + d;
   }
 
 int SendHedge(int type, double lot, double sl)
@@ -587,13 +607,27 @@ void ManageHedge()
    ScanHedge();
    for(int sd = 0; sd < 2; sd++)
      {
-      if(g_hedgePrev[sd] > 0 && h_cnt[sd] == 0) g_hedgeClosed[sd] = TimeCurrent();
+      if(g_hedgePrev[sd] > 0 && h_cnt[sd] == 0)
+        {
+         g_hedgeClosed[sd] = TimeCurrent();
+         if(g_hTrailed[sd] && g_hLastSL[sd] > 0)
+           {
+            // left by its trailing stop: remember where, and come back if price moves on
+            g_reArmed[sd] = true;
+            g_reExit[sd]  = g_hLastSL[sd];
+            Print("GBP Double Grid EA | hedge left by trailing at ", DoubleToString(g_reExit[sd], Digits),
+                  ", re-entry level ", DoubleToString(ReentryLevel(sd), Digits));
+           }
+         g_hTrailed[sd] = false;
+        }
       g_hedgePrev[sd] = h_cnt[sd];
+      if(h_cnt[sd] > 0 && h_sl[sd] > 0) g_hLastSL[sd] = h_sl[sd];
       bool hBuy  = (sd == SD_SELL);            // a SELL basket is hedged with BUY orders
       int  hType = hBuy ? OP_BUY : OP_SELL;
       if(g_cnt[sd] == 0)
         {
          g_hedgeAtCnt[sd] = 0;
+         g_reArmed[sd] = false; g_reCount[sd] = 0; g_hTrailed[sd] = false;
          if(h_cnt[sd] > 0) { CloseHedge(sd); ScanHedge(); }   // the basket is gone: the hedge has no job left
          continue;
         }
@@ -603,16 +637,29 @@ void ManageHedge()
       //--- first hedge order
       if(h_cnt[sd] == 0)
         {
-         if(g_cnt[sd] <= g_hedgeAtCnt[sd]) continue;   // once per basket size
          if(g_pnl[sd] >= 0 || !SpreadOK()) continue;
-         if(HedgeReentryMinutes > 0 && g_hedgeClosed[sd] > 0 && TimeCurrent() - g_hedgeClosed[sd] < HedgeReentryMinutes * 60) continue;
-         // trigger 1: large basket caught by a reversal
-         bool byCount = (g_cnt[sd] >= HedgeFromOrders && ReversalAgainst(sd));
-         // trigger 2: the floating loss of the basket is a set share of the balance
-         double ddPct = (AccountBalance() > 0) ? -g_pnl[sd] / AccountBalance() * 100.0 : 0;
-         bool byDD = (HedgeDrawdownPercent > 0 && ddPct >= HedgeDrawdownPercent);
-         if(!byCount && !byDD) continue;
-         Print("GBP Double Grid EA | hedge trigger: ", (byDD ? StringFormat("drawdown %.1f%%", ddPct) : "order count + reversal"));
+         double reLvl = ReentryLevel(sd);
+         bool   reentry = false;
+         if(reLvl > 0)
+           {
+            // the last hedge left by trailing: only a further move past its exit brings it back
+            reentry = (sd == SD_BUY) ? (Bid <= reLvl) : (Ask >= reLvl);
+            if(!reentry) continue;
+            Print("GBP Double Grid EA | hedge trigger: re-entry ", g_reCount[sd] + 1, "/", HedgeMaxReentries,
+                  " (price passed the trailing exit ", DoubleToString(g_reExit[sd], Digits), ")");
+           }
+         else
+           {
+            if(g_cnt[sd] <= g_hedgeAtCnt[sd]) continue;   // once per basket size
+            if(HedgeReentryMinutes > 0 && g_hedgeClosed[sd] > 0 && TimeCurrent() - g_hedgeClosed[sd] < HedgeReentryMinutes * 60) continue;
+            // trigger 1: large basket caught by a reversal
+            bool byCount = (g_cnt[sd] >= HedgeFromOrders && ReversalAgainst(sd));
+            // trigger 2: the floating loss of the basket is a set share of the balance
+            double ddPct = (AccountBalance() > 0) ? -g_pnl[sd] / AccountBalance() * 100.0 : 0;
+            bool byDD = (HedgeDrawdownPercent > 0 && ddPct >= HedgeDrawdownPercent);
+            if(!byCount && !byDD) continue;
+            Print("GBP Double Grid EA | hedge trigger: ", (byDD ? StringFormat("drawdown %.1f%%", ddPct) : "order count + reversal"));
+           }
          double lot = g_lots[sd] * HedgeLotPercent / 100.0;
          double open = hBuy ? Ask : Bid;
          double sl = 0;
@@ -625,6 +672,8 @@ void ManageHedge()
          if(SendHedge(hType, lot, sl) > 0)
            {
             g_hedgeAtCnt[sd] = g_cnt[sd];
+            if(reentry) g_reCount[sd]++;
+            g_reArmed[sd] = false; g_hTrailed[sd] = false; g_hLastSL[sd] = sl;
             if(!IsTesting()) GlobalVariableSet(GV(sd == SD_BUY ? "hedB" : "hedS"), g_hedgeAtCnt[sd]);
            }
          ScanHedge();
@@ -644,8 +693,11 @@ void ManageHedge()
 
       //--- unified trailing stop for every hedge order, measured from the first one
       double gain = hBuy ? mkt - h_firstPrice[sd] : h_firstPrice[sd] - mkt;
-      if(gain < HedgeTrailStartPoints * g_scale * Point) continue;
-      double cand = NP(hBuy ? mkt - HedgeTrailDistancePoints * g_scale * Point : mkt + HedgeTrailDistancePoints * g_scale * Point);
+      double hatr   = HedgeATR();
+      double trStart = (HedgeTrailStartATR > 0 && hatr > 0)    ? hatr * HedgeTrailStartATR    : HedgeTrailStartPoints * g_scale * Point;
+      double trDist  = (HedgeTrailDistanceATR > 0 && hatr > 0) ? hatr * HedgeTrailDistanceATR : HedgeTrailDistancePoints * g_scale * Point;
+      if(gain < trStart) continue;
+      double cand = NP(hBuy ? mkt - trDist : mkt + trDist);
       if((hBuy ? mkt - cand : cand - mkt) < StopLvl() + Point) continue;
       for(int i = OrdersTotal() - 1; i >= 0; i--)
         {
@@ -661,6 +713,7 @@ void ManageHedge()
             int err = GetLastError();
             if(err != 1) LogError("Hedge SL #" + IntegerToString(OrderTicket()), err);
            }
+         else { g_hTrailed[sd] = true; g_hLastSL[sd] = cand; }
         }
      }
    ScanHedge();
@@ -867,6 +920,7 @@ void DrawLevelLines()
       LevelLine(id + "H",  (h_cnt[sd] > 0 ? h_firstPrice[sd] : 0), clrGold, STYLE_SOLID,
                 StringFormat("%s hedge (%d x %.2f)", name, h_cnt[sd], h_lots[sd]));
       LevelLine(id + "HS", (h_cnt[sd] > 0 ? h_sl[sd] : 0), clrGold, STYLE_DASHDOT, name + " hedge stop");
+      LevelLine(id + "HR", ((h_cnt[sd] == 0 && g_cnt[sd] > 0) ? ReentryLevel(sd) : 0), clrGold, STYLE_DOT, name + " hedge re-entry");
       if(g_cnt[sd] == 0)
         {
          LevelLine(id + "E", 0, clrNONE, STYLE_SOLID, "");
@@ -938,6 +992,7 @@ void LoadState()
    g_pSL       = (int)LoadVal("pSL", PanelSLPoints);
    g_pLot      = LoadVal("pLot", PanelLot);
    g_hedgeAtCnt[0] = 0; g_hedgeAtCnt[1] = 0;
+   for(int z = 0; z < 2; z++) { g_hTrailed[z] = false; g_hLastSL[z] = 0; g_reArmed[z] = false; g_reExit[z] = 0; g_reCount[z] = 0; }
    g_hedgeClosed[0] = 0; g_hedgeClosed[1] = 0; g_hedgePrev[0] = 0; g_hedgePrev[1] = 0;
    if(!IsTesting() && GlobalVariableCheck(GV("hedB"))) g_hedgeAtCnt[0] = (int)GlobalVariableGet(GV("hedB"));
    if(!IsTesting() && GlobalVariableCheck(GV("hedS"))) g_hedgeAtCnt[1] = (int)GlobalVariableGet(GV("hedS"));
