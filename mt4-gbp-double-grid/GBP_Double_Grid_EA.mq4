@@ -751,6 +751,21 @@ bool UnwindHedge(int sd)
    return true;
   }
 
+// A basket that has just been closed takes its hedge and its whole hedge episode with
+// it. This must run BEFORE a new first order can be opened: otherwise the new basket
+// inherits the old profit bank and is closed against it again and again.
+void CleanupEmpty()
+  {
+   for(int sd = 0; sd < 2; sd++)
+     {
+      if(g_cnt[sd] > 0) continue;
+      if(h_cnt[sd] > 0) { CloseHedge(sd); ScanHedge(); }
+      g_hedgeAtCnt[sd] = 0; g_hedgePrev[sd] = 0;
+      g_reArmed[sd] = false; g_reCount[sd] = 0; g_hTrailed[sd] = false; g_hedgeClosed[sd] = 0;
+      if(g_epStart[sd] != 0) SetEpisode(sd, 0);
+     }
+  }
+
 void ManageHedge()
   {
    ScanHedge();
@@ -807,7 +822,7 @@ void ManageHedge()
             CloseHedge(sd);
             Scan();
             ScanHedge();
-            g_hedgePrev[sd] = 0;
+            CleanupEmpty();
             continue;
            }
         }
@@ -955,6 +970,7 @@ void Strategy()
      }
 
    ScanHedge();
+   CleanupEmpty();
    //--- 0. drawdown reduction: once a basket is large, its newest order (the biggest lot,
    //       first to turn profitable on a pullback) is closed together with its oldest
    //       order (the furthest from price) as soon as the pair nets a small profit.
@@ -1028,6 +1044,8 @@ void Strategy()
      }
 
    //--- 3. an empty direction starts again with the first lot
+   ScanHedge();
+   CleanupEmpty();
    for(int sd3 = 0; sd3 < 2; sd3++)
      {
       if(g_cnt[sd3] > 0 || !g_newSeries || !SideAllowed(sd3)) continue;
