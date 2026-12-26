@@ -27,6 +27,12 @@ enum ENUM_TP_MODE
    TP_FIXED = 0,     // Fixed TP in points
    TP_ATR   = 1      // ATR based TP
   };
+enum ENUM_DECAY_TRIGGER
+  {
+   DT_FAST  = 0,     // Price closes beyond the fast EMA against the basket
+   DT_TREND = 1,     // Full trend reversal (both EMAs + ADX)
+   DT_LOSS  = 2      // Whenever the basket is in loss
+  };
 enum ENUM_STEP_MODE
   {
    STEP_LAST_CYCLE = 0,  // Step grid only when cycling is not possible
@@ -61,8 +67,9 @@ input double          TrendADXMinimum      = 20.0;        // Minimum ADX
 
 input string          _m2c = "===== TAKE PROFIT DECAY (trend against the basket) =====";
 input bool            EnableTPDecay        = true;        // Lower the TP with time while the trend is against
+input ENUM_DECAY_TRIGGER DecayTrigger      = DT_FAST;     // What counts as "trend against the basket"
 input int             DecayStartAfterMinutes = 0;         // Wait this long before the TP starts to fall
-input double          DecayPointsPerHour   = 50;          // Speed: points per hour
+input double          DecayPointsPerHour   = 100;         // Speed: points per hour
 input double          DecayPower           = 1.0;         // 1 = steady, above 1 = faster and faster
 input int             DecayMaxLossPoints   = 0;           // Lowest level below break-even (0 = no limit)
 input bool            DecayResetOnTrendReturn = true;     // Trend back with the basket: TP returns to normal
@@ -385,12 +392,26 @@ void UpdateDecay()
    double dt = (g_lastTick > 0) ? MathMin((double)(now - g_lastTick), 3600.0) : 0;
    if(dt < 0) dt = 0;
    g_lastTick = now;
-   int td = TrendDir();
+   int    td   = TrendDir();
+   double fast = iMA(Symbol(), TrendTimeframe, TrendFastMA, 0, MODE_EMA, PRICE_CLOSE, 1);
+   double c    = iClose(Symbol(), TrendTimeframe, 1);
    for(int sd = 0; sd < 2; sd++)
      {
       if(g_cnt[sd] == 0) { g_decaySec[sd] = 0; continue; }
       bool against = (sd == SD_BUY) ? (td == -1) : (td == 1);
       bool with    = (sd == SD_BUY) ? (td == 1)  : (td == -1);
+      if(DecayTrigger == DT_FAST && fast > 0 && c > 0)
+        {
+         // the full trend filter needs both EMAs and the ADX to turn, which can take days;
+         // a candle close on the wrong side of the fast EMA shows the reversal much earlier
+         against = (sd == SD_BUY) ? (c < fast) : (c > fast);
+         with    = !against;
+        }
+      if(DecayTrigger == DT_LOSS)
+        {
+         against = (g_pnl[sd] < 0);
+         with    = !against;
+        }
       if(against)                               g_decaySec[sd] += dt;
       else if(with && DecayResetOnTrendReturn)  g_decaySec[sd] = 0;
       // no clear trend: the counter is kept as it is
@@ -662,7 +683,9 @@ void OnTick()
       g_status = StringFormat("B %d x %.2f  S %d x %.2f  TP %.0f/%.0f", g_cnt[0], g_lots[0], g_cnt[1], g_lots[1],
                               TargetPoints(SD_BUY), TargetPoints(SD_SELL));
       if(MathAbs(g_scale - 1.0) > 0.01) g_status += StringFormat(" (x%.1f)", g_scale);
-      if(DecayPoints(SD_BUY) > 0 || DecayPoints(SD_SELL) > 0) g_status += " (decay)";
+      for(int k = 0; k < 2; k++)
+         if(DecayPoints(k) > 0)
+            g_status += StringFormat("  decay %s %.1fh -%.0f", (k == SD_BUY ? "B" : "S"), g_decaySec[k] / 3600.0, DecayPoints(k));
       if(UseTrendEntry) g_status += (td == 1 ? "  trend UP" : (td == -1 ? "  trend DOWN" : "  no trend - waiting"));
      }
    DrawLevelLines();
