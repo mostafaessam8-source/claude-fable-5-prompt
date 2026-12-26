@@ -1112,9 +1112,9 @@ void BuildPanel()
    if(ShowAccountInfo)
      {
       int iy = y + 474;
-      Rect(pfx + "Bg2", x, iy, CP_W, 118, CP_BG, clrWhite);
-      string caps[5] = {"Balance:", "Equity:", "Today:", "This week:", "This month:"};
-      for(int i = 0; i < 5; i++)
+      Rect(pfx + "Bg2", x, iy, CP_W, 140, CP_BG, clrWhite);
+      string caps[6] = {"Balance:", "Equity:", "Drawdown:", "Today:", "This week:", "This month:"};
+      for(int i = 0; i < 6; i++)
         {
          Lbl(pfx + "IC" + IntegerToString(i), caps[i], x + 8,   iy + 6 + i * 22, CP_BLUE, 11);
          Lbl(pfx + "IV" + IntegerToString(i), "0.00",  x + 112, iy + 6 + i * 22, CP_BLUE, 11);
@@ -1143,14 +1143,22 @@ void RefreshPanel()
      {
       UpdateStats();
       double bal = AccountBalance();
-      double vals[5];
-      vals[0] = bal; vals[1] = AccountEquity(); vals[2] = g_pDay; vals[3] = g_pWeek; vals[4] = g_pMonth;
-      for(int i = 0; i < 5; i++)
+      double vals[6];
+      // current drawdown: how far the equity is below the balance (open losses)
+      double dd = MathMax(bal - AccountEquity(), 0);
+      vals[0] = bal; vals[1] = AccountEquity(); vals[2] = dd; vals[3] = g_pDay; vals[4] = g_pWeek; vals[5] = g_pMonth;
+      for(int i = 0; i < 6; i++)
         {
          string n = pfx + "IV" + IntegerToString(i);
          string txt = DoubleToString(vals[i], 2);
          color  clr = CP_BLUE;
-         if(i >= 2)
+         if(i == 2)
+           {
+            double pct = (bal > 0) ? dd / bal * 100.0 : 0;
+            txt = StringFormat("%.2f  (%.1f%%)", dd, pct);
+            clr = (pct >= 10.0) ? CP_RED : (dd > 0 ? clrDarkOrange : CP_GREEN);
+           }
+         if(i >= 3)
            {
             // profit rows: sign, colour and share of the balance the period started with
             double startBal = bal - vals[i];
