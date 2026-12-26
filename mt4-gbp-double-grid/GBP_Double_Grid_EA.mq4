@@ -85,14 +85,21 @@ input int             HedgeFromOrders      = 4;           // Basket size that al
 input double          HedgeDrawdownPercent = 10.0;        // Also hedge when the basket loss reaches this % of balance (0 = off)
 input double          HedgeLotPercent      = 50.0;        // Hedge lot as % of the basket's total lots
 input int             HedgeStopLossPoints  = 300;         // Initial stop loss of the hedge (points, 0 = none)
+input double          HedgeStopATRMultiplier = 1.5;       // Stop is at least this x ATR (0 = points only)
+input int             HedgeTrailStepPoints = 30;          // Move the trailing stop only in steps of this size (points)
+input int             HedgeReentryMinutes  = 60;          // Wait after a hedge closes before a new one
 input int             HedgeTrailStartPoints = 150;        // Profit that starts the trailing stop (points)
 input int             HedgeTrailDistancePoints = 150;     // Trailing distance (points)
 input int             HedgeAddStepPoints   = 300;         // Reversal continues: add a hedge order every this many points
 input int             HedgeMaxOrders       = 3;           // Maximum hedge orders
-input bool            HedgeCloseOnDDReduction = true;     // Close the hedge when first + last order are closed
+input bool            HedgeCloseOnDDReduction = true;     // Close the hedge with first + last order, only if all three net a profit
 
 input string          _m3 = "===== LAST CYCLE =====";
 input int             LastCycleStep        = 300;         // Step between orders when cycling is not possible (points)
+input double          StepATRMultiplier    = 1.0;         // Step is at least this x ATR (0 = points only)
+input double          StepGrowth           = 1.3;         // Each next step is this many times wider (1 = equal steps)
+input bool            OneStepPerCandle     = true;        // At most one step order per candle
+input ENUM_TIMEFRAMES StepCandleTimeframe  = PERIOD_M15;  // Candle used for that limit
 input ENUM_STEP_MODE  StepWorkMode         = STEP_LAST_CYCLE; // Step mode
 input int             OneClosurePerCandleAfter = 5;       // One cycle per candle after N orders (0 = off)
 
@@ -162,6 +169,8 @@ datetime g_lastTick = 0;
 int      h_cnt[2];
 double   h_lots[2], h_pnl[2], h_firstPrice[2], h_firstLot[2], h_lastPrice[2], h_sl[2];
 datetime h_firstTime[2], h_lastTime[2];
+datetime g_hedgeClosed[2];         // when the last hedge of a basket was closed
+int      g_hedgePrev[2];
 int      g_hedgeAtCnt[2];          // basket size when its hedge was last opened
 
 double   g_pDay = 0, g_pWeek = 0, g_pMonth = 0;   // closed profit of the account
@@ -217,6 +226,21 @@ void SetScale()
    Print("GBP Double Grid EA | point scale for ", Symbol(), ": x", DoubleToString(g_scale, 1),
          " | TP ", DoubleToString(FixedTPPoints * g_scale, 0), " points, step ",
          DoubleToString(LastCycleStep * g_scale, 0), " points");
+  }
+
+// distance to the next step order of a direction: the larger of the point step and
+// the ATR step, widened for every order already open, so a one-way move cannot
+// fill the whole grid in a few candles
+double StepDist(int sd)
+  {
+   double d = LastCycleStep * g_scale * Point;
+   if(StepATRMultiplier > 0)
+     {
+      double atr = iATR(Symbol(), ATRTimeframe, ATRPeriod, 1);
+      if(atr > 0) d = MathMax(d, atr * StepATRMultiplier);
+     }
+   if(StepGrowth > 1.0 && g_cnt[sd] > 1) d *= MathPow(StepGrowth, g_cnt[sd] - 1);
+   return d;
   }
 
 double BaseLot()
@@ -563,6 +587,8 @@ void ManageHedge()
    ScanHedge();
    for(int sd = 0; sd < 2; sd++)
      {
+      if(g_hedgePrev[sd] > 0 && h_cnt[sd] == 0) g_hedgeClosed[sd] = TimeCurrent();
+      g_hedgePrev[sd] = h_cnt[sd];
       bool hBuy  = (sd == SD_SELL);            // a SELL basket is hedged with BUY orders
       int  hType = hBuy ? OP_BUY : OP_SELL;
       if(g_cnt[sd] == 0)
@@ -579,6 +605,7 @@ void ManageHedge()
         {
          if(g_cnt[sd] <= g_hedgeAtCnt[sd]) continue;   // once per basket size
          if(g_pnl[sd] >= 0 || !SpreadOK()) continue;
+         if(HedgeReentryMinutes > 0 && g_hedgeClosed[sd] > 0 && TimeCurrent() - g_hedgeClosed[sd] < HedgeReentryMinutes * 60) continue;
          // trigger 1: large basket caught by a reversal
          bool byCount = (g_cnt[sd] >= HedgeFromOrders && ReversalAgainst(sd));
          // trigger 2: the floating loss of the basket is a set share of the balance
@@ -589,8 +616,10 @@ void ManageHedge()
          double lot = g_lots[sd] * HedgeLotPercent / 100.0;
          double open = hBuy ? Ask : Bid;
          double sl = 0;
-         if(HedgeStopLossPoints > 0)
-            sl = hBuy ? open - HedgeStopLossPoints * g_scale * Point : open + HedgeStopLossPoints * g_scale * Point;
+         double slDist = HedgeStopLossPoints * g_scale * Point;
+         if(HedgeStopATRMultiplier > 0)
+            slDist = MathMax(slDist, iATR(Symbol(), ATRTimeframe, ATRPeriod, 1) * HedgeStopATRMultiplier);
+         if(slDist > 0) sl = hBuy ? open - slDist : open + slDist;
          Print("GBP Double Grid EA | reversal hedge for ", (sd == SD_BUY ? "BUY" : "SELL"), " basket (", g_cnt[sd],
                " orders, ", DoubleToString(g_lots[sd], 2), " lots): ", (hBuy ? "BUY " : "SELL "), DoubleToString(NormLot(lot), 2));
          if(SendHedge(hType, lot, sl) > 0)
@@ -622,7 +651,8 @@ void ManageHedge()
         {
          if(!OrderSelect(i, SELECT_BY_POS, MODE_TRADES) || !IsHedge() || OrderType() != hType) continue;
          double cur = OrderStopLoss();
-         bool better = (cur == 0) || (hBuy ? cand > cur + Point * 0.5 : cand < cur - Point * 0.5);
+         double minMove = MathMax(HedgeTrailStepPoints * g_scale, 1) * Point;
+         bool better = (cur == 0) || (hBuy ? cand >= cur + minMove : cand <= cur - minMove);
          if(!better) continue;
          if(!TradeReady()) break;
          ResetLastError();
@@ -673,6 +703,7 @@ void Strategy()
       return;
      }
 
+   ScanHedge();
    //--- 0. drawdown reduction: once a basket is large, its newest order (the biggest lot,
    //       first to turn profitable on a pullback) is closed together with its oldest
    //       order (the furthest from price) as soon as the pair nets a small profit.
@@ -690,7 +721,9 @@ void Strategy()
                " (", DoubleToString(g_lastPnl[r], 2), ") with first #", g_firstTicket[r], " (", DoubleToString(g_firstPnl[r], 2), ")");
          // the profitable order first, so a failed second close never leaves a realised loss alone
          if(ClosePosition(g_lastTicket[r])) ClosePosition(g_firstTicket[r]);
-         if(HedgeCloseOnDDReduction) CloseHedge(r);
+         // the hedge goes with them only if the three together are a profit;
+         // a losing hedge stays on its own stop instead of being closed at the worst moment
+         if(HedgeCloseOnDDReduction && h_cnt[r] > 0 && net + h_pnl[r] > 0) CloseHedge(r);
          Scan();
         }
      }
@@ -733,7 +766,8 @@ void Strategy()
       if(cyclingPossible && StepWorkMode != STEP_ALWAYS) continue;
       if(g_pause[sd2] || !g_allow[sd2] || !SpreadOK()) continue;
       double against = (sd2 == SD_BUY) ? g_lastPrice[sd2] - Ask : Bid - g_lastPrice[sd2];
-      if(against >= LastCycleStep * g_scale * Point)
+      if(OneStepPerCandle && g_lastTime[sd2] >= iTime(Symbol(), StepCandleTimeframe, 0)) continue;
+      if(against >= StepDist(sd2))
         {
          SendMarket(sd2 == SD_BUY ? OP_BUY : OP_SELL, NextLot(sd2));
          Scan();
@@ -855,7 +889,7 @@ void DrawLevelLines()
       // next step order against the position
       double nxt = 0;
       if(g_cnt[sd] < MaxOrdersPerSide && LastCycleStep > 0)
-         nxt = buy ? g_lastPrice[sd] - LastCycleStep * g_scale * Point : g_lastPrice[sd] + LastCycleStep * g_scale * Point;
+         nxt = buy ? g_lastPrice[sd] - StepDist(sd) : g_lastPrice[sd] + StepDist(sd);
       LevelLine(id + "N", nxt, clrGray, STYLE_DOT, name + " next step");
      }
   }
@@ -904,6 +938,7 @@ void LoadState()
    g_pSL       = (int)LoadVal("pSL", PanelSLPoints);
    g_pLot      = LoadVal("pLot", PanelLot);
    g_hedgeAtCnt[0] = 0; g_hedgeAtCnt[1] = 0;
+   g_hedgeClosed[0] = 0; g_hedgeClosed[1] = 0; g_hedgePrev[0] = 0; g_hedgePrev[1] = 0;
    if(!IsTesting() && GlobalVariableCheck(GV("hedB"))) g_hedgeAtCnt[0] = (int)GlobalVariableGet(GV("hedB"));
    if(!IsTesting() && GlobalVariableCheck(GV("hedS"))) g_hedgeAtCnt[1] = (int)GlobalVariableGet(GV("hedS"));
    g_decaySec[0] = 0; g_decaySec[1] = 0;
