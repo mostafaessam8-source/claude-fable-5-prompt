@@ -94,10 +94,12 @@ input double          HedgeReentryATR      = 0.5;         // After a trailing ex
 input int             HedgeMaxReentries    = 5;           // Maximum such re-entries per basket
 input int             HedgeTrailStartPoints = 150;        // Profit that starts the trailing stop (points)
 input int             HedgeTrailDistancePoints = 150;     // Trailing distance (points)
-input bool            EnableHedgeUnwind    = true;        // Pay off the basket's first order with part of the hedge profit
+input bool            HedgeProfitBank      = true;        // Bank the hedge profit; close the basket once its loss is covered by it
+input double          BankKeepPercent      = 10.0;        // Net profit kept when the basket is closed, % of the banked amount
+input bool            EnableHedgeUnwind    = false;        // Pay off the basket's first order with part of the hedge profit
 input double          HedgeUnwindProfitPercent = 10.0;    // Hedge profit closed = loss of that order + this %
 input int             HedgeUnwindMinOrders = 2;           // Only while the basket has at least this many orders
-input bool            CloseBasketOnHedgeTrail = true;     // Hedge leaves by its trailing stop: close its basket with it
+input bool            CloseBasketOnHedgeTrail = false;     // Hedge leaves by its trailing stop: close its basket with it
 input bool            PauseBasketWhileHedged = false;      // No new basket orders while its hedge is open
 input double          HedgeMaxLotPercent   = 100.0;       // All hedge orders together: at most this % of the basket's lots
 input double          HedgeAddLotFactor    = 1.0;         // Each added hedge order is this x the one before (1 = same lot)
@@ -184,6 +186,9 @@ datetime h_firstTime[2], h_lastTime[2];
 datetime g_hedgeClosed[2];         // when the last hedge of a basket was closed
 int      g_hedgePrev[2];
 double   h_sumLP[2];               // lots x open price of the hedge orders (for their average price)
+datetime g_epStart[2];             // hedge episode of a basket: time of its first hedge (0 = none)
+double   g_bank[2];                // realised result of all hedge orders closed in that episode
+int      g_bankTotal = -1;
 bool     g_hTrailed[2];            // the open hedge has had its stop trailed
 double   g_hLastSL[2];             // its last known stop = the price it leaves at
 bool     g_reArmed[2];             // a hedge left by trailing: waiting for price to move on
@@ -652,13 +657,51 @@ bool ReversalAgainst(int sd)
    return (sd == SD_BUY) ? (c < fast) : (c > fast);
   }
 
+// Profit bank: everything the hedge orders of a basket have realised since the first
+// hedge of the episode - trailing exits add to it, stopped hedges take from it.
+void UpdateBank()
+  {
+   int total = OrdersHistoryTotal();
+   if(total == g_bankTotal) return;
+   g_bankTotal = total;
+   g_bank[0] = 0; g_bank[1] = 0;
+   if(g_epStart[0] == 0 && g_epStart[1] == 0) return;
+   for(int i = total - 1; i >= 0; i--)
+     {
+      if(!OrderSelect(i, SELECT_BY_POS, MODE_HISTORY) || !IsHedge()) continue;
+      if(OrderType() != OP_BUY && OrderType() != OP_SELL) continue;
+      int sd = 1 - OrderType();
+      if(g_epStart[sd] == 0 || OrderCloseTime() < g_epStart[sd]) continue;
+      g_bank[sd] += OrderProfit() + OrderSwap() + OrderCommission();
+     }
+  }
+
+void SetEpisode(int sd, datetime t)
+  {
+   g_epStart[sd] = t;
+   g_bankTotal   = -1;
+   if(t == 0) g_bank[sd] = 0;
+   if(!IsTesting()) GlobalVariableSet(GV(sd == SD_BUY ? "epB" : "epS"), (double)t);
+  }
+
+// no new basket orders: while hedged (if selected) and, with the profit bank, from the
+// first hedge until the basket is closed - the risk the hedge has to cover stays fixed
+bool BasketPaused(int sd)
+  {
+   if(PauseBasketWhileHedged && h_cnt[sd] > 0) return true;
+   return (HedgeProfitBank && g_epStart[sd] > 0);
+  }
+
+// profit the basket itself still has to bring before the episode can be closed
+double BankNeed(int sd) { return MathMax(g_bank[sd], 0) * BankKeepPercent / 100.0 - g_bank[sd]; }
+
 // Hedge unwind: when the hedge has earned the loss of the basket's first (furthest)
 // order plus a margin, exactly that much hedge profit is closed - oldest hedge orders
 // first, the last one in part - together with that basket order. The basket loses its
 // worst order at no cost to the balance and the rest of the hedge keeps working.
 bool UnwindHedge(int sd)
   {
-   if(!EnableHedgeUnwind || h_cnt[sd] == 0 || g_cnt[sd] < MathMax(HedgeUnwindMinOrders, 1)) return false;
+   if(!EnableHedgeUnwind || HedgeProfitBank || h_cnt[sd] == 0 || g_cnt[sd] < MathMax(HedgeUnwindMinOrders, 1)) return false;
    if(g_firstTicket[sd] == 0 || g_firstPnl[sd] >= 0) return false;
    double target = -g_firstPnl[sd] * (1.0 + MathMax(HedgeUnwindProfitPercent, 0) / 100.0);
    if(h_pnl[sd] < target) return false;
@@ -716,7 +759,7 @@ void ManageHedge()
       if(g_hedgePrev[sd] > 0 && h_cnt[sd] == 0)
         {
          g_hedgeClosed[sd] = TimeCurrent();
-         if(g_hTrailed[sd] && g_hLastSL[sd] > 0 && CloseBasketOnHedgeTrail && g_cnt[sd] > 0)
+         if(g_hTrailed[sd] && g_hLastSL[sd] > 0 && CloseBasketOnHedgeTrail && !HedgeProfitBank && g_cnt[sd] > 0)
            {
             // the hedge held the loss while price fell and its trailing stop says the move
             // is over: leave the basket here too, instead of standing unprotected again
@@ -744,8 +787,29 @@ void ManageHedge()
         {
          g_hedgeAtCnt[sd] = 0;
          g_reArmed[sd] = false; g_reCount[sd] = 0; g_hTrailed[sd] = false;
+         if(g_epStart[sd] != 0) SetEpisode(sd, 0);
          if(h_cnt[sd] > 0) { CloseHedge(sd); ScanHedge(); }   // the basket is gone: the hedge has no job left
          continue;
+        }
+      //--- profit bank: the basket leaves as soon as banked hedge profit (plus what an open
+      //    hedge shows) covers its loss and a small net profit is left
+      if(HedgeProfitBank && g_epStart[sd] > 0)
+        {
+         UpdateBank();
+         double have = g_bank[sd] + h_pnl[sd];
+         double net  = g_pnl[sd] + have;
+         if(have > 0 && net > 0 && net >= MathMax(g_bank[sd], 0) * BankKeepPercent / 100.0)
+           {
+            Print("GBP Double Grid EA | profit bank: closing ", (sd == SD_BUY ? "BUY" : "SELL"), " basket (", DoubleToString(g_pnl[sd], 2),
+                  ") against banked hedge profit ", DoubleToString(g_bank[sd], 2), " + open hedge ", DoubleToString(h_pnl[sd], 2),
+                  " = net ", DoubleToString(net, 2));
+            CloseSide(sd);
+            CloseHedge(sd);
+            Scan();
+            ScanHedge();
+            g_hedgePrev[sd] = 0;
+            continue;
+           }
         }
       if(!EnableHedge) continue;
       double mkt = hBuy ? Bid : Ask;           // price at which the hedge would be closed
@@ -766,7 +830,8 @@ void ManageHedge()
            }
          else
            {
-            if(g_cnt[sd] <= g_hedgeAtCnt[sd]) continue;   // once per basket size
+            // once per basket size (with the profit bank the basket no longer grows, so only the wait below applies)
+            if(!HedgeProfitBank && g_cnt[sd] <= g_hedgeAtCnt[sd]) continue;
             if(HedgeReentryMinutes > 0 && g_hedgeClosed[sd] > 0 && TimeCurrent() - g_hedgeClosed[sd] < HedgeReentryMinutes * 60) continue;
             // trigger 1: large basket caught by a reversal
             bool byCount = (g_cnt[sd] >= HedgeFromOrders && ReversalAgainst(sd));
@@ -790,6 +855,7 @@ void ManageHedge()
          if(SendHedge(hType, lot, sl) > 0)
            {
             g_hedgeAtCnt[sd] = g_cnt[sd];
+            if(g_epStart[sd] == 0) SetEpisode(sd, TimeCurrent());
             if(reentry) g_reCount[sd]++;
             g_reArmed[sd] = false; g_hTrailed[sd] = false; g_hLastSL[sd] = sl;
             if(!IsTesting()) GlobalVariableSet(GV(sd == SD_BUY ? "hedB" : "hedS"), g_hedgeAtCnt[sd]);
@@ -934,7 +1000,7 @@ void Strategy()
       g_cycleBar = Time[0];
       Scan();
       // the direction that is still open gets one more, larger order
-      if(inProfit && g_newSeries && !(PauseBasketWhileHedged && h_cnt[opp] > 0) && g_cnt[opp] > 0 && g_cnt[opp] < MaxOrdersPerSide && SideAllowed(opp) && SideAllowed(sd))
+      if(inProfit && g_newSeries && !BasketPaused(opp) && g_cnt[opp] > 0 && g_cnt[opp] < MaxOrdersPerSide && SideAllowed(opp) && SideAllowed(sd))
         {
          SendMarket(opp == SD_BUY ? OP_BUY : OP_SELL, NextLot(opp));
          Scan();
@@ -951,7 +1017,7 @@ void Strategy()
       if(cyclingPossible && StepWorkMode != STEP_ALWAYS) continue;
       if(g_pause[sd2] || !g_allow[sd2] || !SpreadOK()) continue;
       // hedged basket: its uncovered part must not grow while price runs against it
-      if(PauseBasketWhileHedged && h_cnt[sd2] > 0) continue;
+      if(BasketPaused(sd2)) continue;
       double against = (sd2 == SD_BUY) ? g_lastPrice[sd2] - Ask : Bid - g_lastPrice[sd2];
       if(OneStepPerCandle && g_lastTime[sd2] >= iTime(Symbol(), StepCandleTimeframe, 0)) continue;
       if(against >= StepDist(sd2))
@@ -1054,6 +1120,18 @@ void DrawLevelLines()
       LevelLine(id + "H",  (h_cnt[sd] > 0 ? h_firstPrice[sd] : 0), clrGold, STYLE_SOLID,
                 StringFormat("%s hedge (%d x %.2f)", name, h_cnt[sd], h_lots[sd]));
       LevelLine(id + "HS", (h_cnt[sd] > 0 ? h_sl[sd] : 0), clrGold, STYLE_DASHDOT, name + " hedge stop");
+      // price at which the basket's loss is covered by the banked hedge profit
+      double bankPx = 0;
+      if(HedgeProfitBank && g_epStart[sd] > 0 && g_cnt[sd] > 0 && h_cnt[sd] == 0 && g_bank[sd] > 0)
+        {
+         double ts = MarketInfo(Symbol(), MODE_TICKSIZE), tv = MarketInfo(Symbol(), MODE_TICKVALUE);
+         if(ts > 0 && tv > 0 && g_lots[sd] > 0)
+           {
+            double dpx = BankNeed(sd) / (g_lots[sd] * tv / ts);
+            bankPx = buy ? BreakEven(sd) + dpx : BreakEven(sd) - dpx;
+           }
+        }
+      LevelLine(id + "BK", bankPx, clrAqua, STYLE_DASH, StringFormat("%s exit, bank %.0f", name, g_bank[sd]));
       LevelLine(id + "HR", ((h_cnt[sd] == 0 && g_cnt[sd] > 0) ? ReentryLevel(sd) : 0), clrGold, STYLE_DOT, name + " hedge re-entry");
       if(g_cnt[sd] == 0)
         {
@@ -1076,7 +1154,7 @@ void DrawLevelLines()
       LevelLine(id + "S", g_slPrice[sd], clrRed, STYLE_DASHDOT, name + " stop loss");
       // next step order against the position
       double nxt = 0;
-      if(g_cnt[sd] < MaxOrdersPerSide && LastCycleStep > 0 && !(PauseBasketWhileHedged && h_cnt[sd] > 0))
+      if(g_cnt[sd] < MaxOrdersPerSide && LastCycleStep > 0 && !BasketPaused(sd))
          nxt = buy ? g_lastPrice[sd] - StepDist(sd) : g_lastPrice[sd] + StepDist(sd);
       LevelLine(id + "N", nxt, clrGray, STYLE_DOT, name + " next step");
      }
@@ -1127,6 +1205,9 @@ void LoadState()
    g_pLot      = LoadVal("pLot", PanelLot);
    g_hedgeAtCnt[0] = 0; g_hedgeAtCnt[1] = 0;
    for(int z = 0; z < 2; z++) { g_hTrailed[z] = false; g_hLastSL[z] = 0; g_reArmed[z] = false; g_reExit[z] = 0; g_reCount[z] = 0; }
+   g_epStart[0] = 0; g_epStart[1] = 0; g_bank[0] = 0; g_bank[1] = 0; g_bankTotal = -1;
+   if(!IsTesting() && GlobalVariableCheck(GV("epB"))) g_epStart[0] = (datetime)GlobalVariableGet(GV("epB"));
+   if(!IsTesting() && GlobalVariableCheck(GV("epS"))) g_epStart[1] = (datetime)GlobalVariableGet(GV("epS"));
    g_hedgeClosed[0] = 0; g_hedgeClosed[1] = 0; g_hedgePrev[0] = 0; g_hedgePrev[1] = 0;
    if(!IsTesting() && GlobalVariableCheck(GV("hedB"))) g_hedgeAtCnt[0] = (int)GlobalVariableGet(GV("hedB"));
    if(!IsTesting() && GlobalVariableCheck(GV("hedS"))) g_hedgeAtCnt[1] = (int)GlobalVariableGet(GV("hedS"));
@@ -1178,6 +1259,9 @@ void OnTick()
       for(int k = 0; k < 2; k++)
          if(DecayPoints(k) > 0)
             g_status += StringFormat("  decay %s %.1fh -%.0f", (k == SD_BUY ? "B" : "S"), g_decaySec[k] / 3600.0, DecayPoints(k));
+      for(int bk = 0; bk < 2; bk++)
+         if(HedgeProfitBank && g_epStart[bk] > 0)
+            g_status += StringFormat("  bank %s %+.0f", (bk == SD_BUY ? "B" : "S"), g_bank[bk]);
       for(int h = 0; h < 2; h++)
          if(h_cnt[h] > 0)
             g_status += StringFormat("  hedge %s %d x %.2f %+.2f", (h == SD_BUY ? "B" : "S"), h_cnt[h], h_lots[h], h_pnl[h]);
