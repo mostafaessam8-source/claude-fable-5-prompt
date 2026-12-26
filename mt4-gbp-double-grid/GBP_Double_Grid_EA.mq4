@@ -41,10 +41,10 @@ enum ENUM_STEP_MODE
 
 input string          _m1 = "===== MAIN =====";
 input double          FirstOrderLot        = 0.01;        // Size of the first order
-input bool            EnableAutolot        = false;       // Automatic lot calculation
-input double          AutolotDepositPer001 = 1000;        // Deposit per 0.01 lot (autolot)
+input bool            EnableAutolot        = true;       // Automatic lot calculation
+input double          AutolotDepositPer001 = 2000;        // Deposit per 0.01 lot (autolot)
 input ENUM_MULT_TYPE  MultiplierType       = MULT_TIMES;  // How the next order grows
-input double          Multiplier           = 1.5;         // Multiplier (or added lots)
+input double          Multiplier           = 1.2;         // Multiplier (or added lots)
 
 input double          PointScale           = 0;           // Multiplies ALL point distances (0 = auto for the symbol, 1 = as written)
 
@@ -82,7 +82,7 @@ input double          DDReductionProfitPercent = 10.0;    // Net profit kept, as
 input string          _m2e = "===== REVERSAL HEDGE =====";
 input bool            EnableHedge          = true;        // Open an opposite order when a large basket is caught by a reversal
 input int             HedgeFromOrders      = 4;           // Basket size that allows the hedge
-input double          HedgeDrawdownPercent = 10.0;        // Also hedge when the basket loss reaches this % of balance (0 = off)
+input double          HedgeDrawdownPercent = 2.5;        // Also hedge when the basket loss reaches this % of balance (0 = off)
 input double          HedgeLotPercent      = 90.0;        // Hedge lot as % of the basket's total lots
 input int             HedgeStopLossPoints  = 300;         // Initial stop loss of the hedge (points, 0 = none)
 input double          HedgeStopATRMultiplier = 1.5;       // Stop is at least this x ATR (0 = points only)
@@ -125,9 +125,10 @@ input string          _m4 = "===== PROTECTION =====";
 input int             Slippage             = 10;          // Maximum slippage (points)
 input int             MaxSpreadPoints      = 30;          // Maximum spread (points, 0 = off)
 input double          MaximumLot           = 1.0;         // Maximum size of one order
-input int             MaxOrdersPerSide     = 10;          // Maximum number of orders of one type
+input int             MaxOrdersPerSide     = 6;          // Maximum number of orders of one type
+input double          MaxBasketLossPercent = 5.0;         // Hard stop: close a basket (and its hedge) at this loss, % of balance (0 = off)
 input bool            EnableMaxDrawdown    = true;        // Equity protection on / off
-input double          MaxDrawdownPercent   = 30.0;        // Close everything at this equity loss %
+input double          MaxDrawdownPercent   = 15.0;        // Close everything at this equity loss %
 input bool            StopAfterMaxDrawdown = true;        // true = stop trading after it, false = start a new series
 
 input string          _m5 = "===== ADVISOR =====";
@@ -1009,6 +1010,25 @@ void Strategy()
 
    ScanHedge();
    CleanupEmpty();
+   //--- hard stop of a basket: its loss, after everything its hedge has earned or lost,
+   //    may never pass the set share of the balance
+   if(MaxBasketLossPercent > 0)
+     {
+      UpdateBank();
+      for(int q = 0; q < 2; q++)
+        {
+         if(g_cnt[q] == 0) continue;
+         double netq = g_pnl[q] + h_pnl[q] + (g_epStart[q] > 0 ? g_bank[q] : 0);
+         if(netq > -AccountBalance() * MaxBasketLossPercent / 100.0) continue;
+         Print("GBP Double Grid EA | basket stop: ", (q == SD_BUY ? "BUY" : "SELL"), " net ", DoubleToString(netq, 2),
+               " reached ", DoubleToString(MaxBasketLossPercent, 1), "% of balance - closing it");
+         CloseSide(q);
+         CloseHedge(q);
+         Scan();
+         ScanHedge();
+         CleanupEmpty();
+        }
+     }
    //--- 0. drawdown reduction: once a basket is large, its newest order (the biggest lot,
    //       first to turn profitable on a pullback) is closed together with its oldest
    //       order (the furthest from price) as soon as the pair nets a small profit.
