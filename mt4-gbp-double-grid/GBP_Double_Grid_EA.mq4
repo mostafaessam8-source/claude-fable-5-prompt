@@ -107,6 +107,7 @@ input int             PanelStartHour       = 0;           // Start hour, server 
 input int             PanelEndHour         = 0;           // End hour
 input int             PanelSLPoints        = 0;           // Stop loss per order in points (0 = none)
 input double          PanelLot             = 0.01;        // Lot of Open Buy / Open Sell
+input bool            ShowAccountInfo      = true;        // Balance, equity and daily / weekly / monthly profit
 input bool            DrawLevels           = true;        // Lines for entries, targets and stop loss
 
 #define SD_BUY   0
@@ -143,6 +144,9 @@ datetime g_cycleBar = 0;
 double   g_scale = 1.0;            // factor applied to every distance given in points
 double   g_decaySec[2];            // time the trend has been against each basket (seconds)
 datetime g_lastTick = 0;
+double   g_pDay = 0, g_pWeek = 0, g_pMonth = 0;   // closed profit of the account
+int      g_statTotal = -1;
+datetime g_statDay = 0;
 string   g_status = "Starting";
 string   g_lastError = "";
 
@@ -552,6 +556,32 @@ void Strategy()
      }
   }
 
+// closed profit of the whole account for today, this week (from Monday) and this month.
+// MT4 only gives the EA the history that is loaded in the "Account History" tab.
+void UpdateStats()
+  {
+   datetime now = TimeCurrent();
+   datetime dayStart = now - (now % 86400);
+   int total = OrdersHistoryTotal();
+   if(total == g_statTotal && dayStart == g_statDay) return;
+   g_statTotal = total;
+   g_statDay   = dayStart;
+   datetime weekStart  = dayStart - ((TimeDayOfWeek(now) + 6) % 7) * 86400;
+   datetime monthStart = dayStart - (TimeDay(now) - 1) * 86400;
+   g_pDay = 0; g_pWeek = 0; g_pMonth = 0;
+   for(int i = total - 1; i >= 0; i--)
+     {
+      if(!OrderSelect(i, SELECT_BY_POS, MODE_HISTORY)) continue;
+      if(OrderType() != OP_BUY && OrderType() != OP_SELL) continue;
+      datetime ct = OrderCloseTime();
+      if(ct < monthStart && ct < weekStart) continue;
+      double pr = OrderProfit() + OrderSwap() + OrderCommission();
+      if(ct >= dayStart)   g_pDay   += pr;
+      if(ct >= weekStart)  g_pWeek  += pr;
+      if(ct >= monthStart) g_pMonth += pr;
+     }
+  }
+
 //+------------------------------------------------------------------+
 //| CHART LINES (also in the visual Strategy Tester)                 |
 //+------------------------------------------------------------------+
@@ -836,6 +866,17 @@ void BuildPanel()
    Edt(pfx + "EdLot", "0.01",      x + 92,  y + 420, 62, 30);
    Btn(pfx + "BtnOS", "Open Sell", x + 156, y + 420, 90, 30, CP_PURPLE);
    Lbl(pfx + "Stat", " ", x, y + 456, clrSilver, 8);
+   if(ShowAccountInfo)
+     {
+      int iy = y + 474;
+      Rect(pfx + "Bg2", x, iy, CP_W, 118, CP_BG, clrWhite);
+      string caps[5] = {"Balance:", "Equity:", "Today:", "This week:", "This month:"};
+      for(int i = 0; i < 5; i++)
+        {
+         Lbl(pfx + "IC" + IntegerToString(i), caps[i], x + 8,   iy + 6 + i * 22, CP_BLUE, 11);
+         Lbl(pfx + "IV" + IntegerToString(i), "0.00",  x + 112, iy + 6 + i * 22, CP_BLUE, 11);
+        }
+     }
    SyncEdits();
    ChartRedraw();
   }
@@ -855,6 +896,29 @@ void RefreshPanel()
    ObjectSetString(0, pfx + "BtnPB", OBJPROP_TEXT, (g_pause[SD_BUY]  ? "Resume Buy"  : "Pause Buy"));
    ObjectSetString(0, pfx + "BtnPS", OBJPROP_TEXT, (g_pause[SD_SELL] ? "Resume Sell" : "Pause Sell"));
    ObjectSetInteger(0, pfx + "BtnNew", OBJPROP_BGCOLOR, (g_newSeries ? CP_GREEN : CP_GREY));
+   if(ShowAccountInfo && ObjectFind(0, pfx + "IV0") >= 0)
+     {
+      UpdateStats();
+      double bal = AccountBalance();
+      double vals[5];
+      vals[0] = bal; vals[1] = AccountEquity(); vals[2] = g_pDay; vals[3] = g_pWeek; vals[4] = g_pMonth;
+      for(int i = 0; i < 5; i++)
+        {
+         string n = pfx + "IV" + IntegerToString(i);
+         string txt = DoubleToString(vals[i], 2);
+         color  clr = CP_BLUE;
+         if(i >= 2)
+           {
+            // profit rows: sign, colour and share of the balance the period started with
+            double startBal = bal - vals[i];
+            txt = (vals[i] >= 0 ? "+" : "") + txt;
+            if(startBal > 0) txt += StringFormat("  (%+.1f%%)", vals[i] / startBal * 100.0);
+            clr = (vals[i] >= 0) ? CP_GREEN : CP_RED;
+           }
+         ObjectSetString(0, n, OBJPROP_TEXT, txt);
+         ObjectSetInteger(0, n, OBJPROP_COLOR, clr);
+        }
+     }
    ObjectSetString(0, pfx + "Stat", OBJPROP_TEXT, g_status + (g_lastError == "" ? "" : "  |  " + StringSubstr(g_lastError, 0, 44)));
    ChartRedraw();
   }
