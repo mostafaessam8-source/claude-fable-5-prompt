@@ -94,6 +94,9 @@ input double          HedgeReentryATR      = 0.5;         // After a trailing ex
 input int             HedgeMaxReentries    = 5;           // Maximum such re-entries per basket
 input int             HedgeTrailStartPoints = 150;        // Profit that starts the trailing stop (points)
 input int             HedgeTrailDistancePoints = 150;     // Trailing distance (points)
+input double          HedgeMaxLotPercent   = 100.0;       // All hedge orders together: at most this % of the basket's lots
+input double          HedgeAddLotFactor    = 0.5;         // Each added hedge order is this x the one before (1 = same lot)
+input bool            HedgeNoAddAfterTrail = true;        // No more hedge orders once the trailing stop has started
 input int             HedgeAddStepPoints   = 300;         // Reversal continues: add a hedge order every this many points
 input int             HedgeMaxOrders       = 3;           // Maximum hedge orders
 input bool            HedgeCloseOnDDReduction = true;     // Close the hedge with first + last order, only if all three net a profit
@@ -175,6 +178,7 @@ double   h_lots[2], h_pnl[2], h_firstPrice[2], h_firstLot[2], h_lastPrice[2], h_
 datetime h_firstTime[2], h_lastTime[2];
 datetime g_hedgeClosed[2];         // when the last hedge of a basket was closed
 int      g_hedgePrev[2];
+double   h_sumLP[2];               // lots x open price of the hedge orders (for their average price)
 bool     g_hTrailed[2];            // the open hedge has had its stop trailed
 double   g_hLastSL[2];             // its last known stop = the price it leaves at
 bool     g_reArmed[2];             // a hedge left by trailing: waiting for price to move on
@@ -240,7 +244,10 @@ void SetScale()
 // distance to the next step order of a direction: the larger of the point step and
 // the ATR step, widened for every order already open, so a one-way move cannot
 // fill the whole grid in a few candles
-double StepDist(int sd)
+double StepDist(int sd) { return StepDistN(g_cnt[sd]); }
+
+// n = orders already open in the direction
+double StepDistN(int n)
   {
    double d = LastCycleStep * g_scale * Point;
    if(StepATRMultiplier > 0)
@@ -248,7 +255,7 @@ double StepDist(int sd)
       double atr = iATR(Symbol(), ATRTimeframe, ATRPeriod, 1);
       if(atr > 0) d = MathMax(d, atr * StepATRMultiplier);
      }
-   if(StepGrowth > 1.0 && g_cnt[sd] > 1) d *= MathPow(StepGrowth, g_cnt[sd] - 1);
+   if(StepGrowth > 1.0 && n > 1) d *= MathPow(StepGrowth, n - 1);
    return d;
   }
 
@@ -518,7 +525,7 @@ void ScanHedge()
   {
    for(int k = 0; k < 2; k++)
      {
-      h_cnt[k] = 0; h_lots[k] = 0; h_pnl[k] = 0; h_firstPrice[k] = 0; h_firstLot[k] = 0;
+      h_cnt[k] = 0; h_lots[k] = 0; h_pnl[k] = 0; h_sumLP[k] = 0; h_firstPrice[k] = 0; h_firstLot[k] = 0;
       h_lastPrice[k] = 0; h_sl[k] = 0; h_firstTime[k] = 0; h_lastTime[k] = 0;
      }
    for(int i = OrdersTotal() - 1; i >= 0; i--)
@@ -529,6 +536,7 @@ void ScanHedge()
       int sd = 1 - t;
       h_cnt[sd]++;
       h_lots[sd] += OrderLots();
+      h_sumLP[sd] += OrderLots() * OrderOpenPrice();
       h_pnl[sd]  += OrderProfit() + OrderSwap() + OrderCommission();
       if(h_firstTime[sd] == 0 || OrderOpenTime() < h_firstTime[sd])
         { h_firstTime[sd] = OrderOpenTime(); h_firstPrice[sd] = OrderOpenPrice(); h_firstLot[sd] = OrderLots(); }
@@ -661,6 +669,7 @@ void ManageHedge()
             Print("GBP Double Grid EA | hedge trigger: ", (byDD ? StringFormat("drawdown %.1f%%", ddPct) : "order count + reversal"));
            }
          double lot = g_lots[sd] * HedgeLotPercent / 100.0;
+         if(HedgeMaxLotPercent > 0) lot = MathMin(lot, g_lots[sd] * HedgeMaxLotPercent / 100.0);
          double open = hBuy ? Ask : Bid;
          double sl = 0;
          double slDist = HedgeStopLossPoints * g_scale * Point;
@@ -681,23 +690,34 @@ void ManageHedge()
         }
 
       //--- reversal continues: reinforce the hedge with the same lot, on the unified stop
-      if(h_cnt[sd] < HedgeMaxOrders && HedgeAddStepPoints > 0 && SpreadOK())
+      //    Smaller every time, never more in total than the set share of the basket (the
+      //    account must not end up net against its own basket), and not after trailing began:
+      //    an order opened behind the trailing stop can only lose.
+      if(h_cnt[sd] < HedgeMaxOrders && HedgeAddStepPoints > 0 && SpreadOK() && !(HedgeNoAddAfterTrail && g_hTrailed[sd]))
         {
          double moved = hBuy ? Ask - h_lastPrice[sd] : h_lastPrice[sd] - Bid;
          if(moved >= HedgeAddStepPoints * g_scale * Point)
            {
-            SendHedge(hType, h_firstLot[sd], h_sl[sd]);
-            ScanHedge();
+            double addLot = h_firstLot[sd] * MathPow(MathMax(HedgeAddLotFactor, 0.01), h_cnt[sd]);
+            if(HedgeMaxLotPercent > 0) addLot = MathMin(addLot, g_lots[sd] * HedgeMaxLotPercent / 100.0 - h_lots[sd]);
+            if(addLot >= MarketInfo(Symbol(), MODE_MINLOT))
+              {
+               SendHedge(hType, addLot, h_sl[sd]);
+               ScanHedge();
+              }
            }
         }
 
-      //--- unified trailing stop for every hedge order, measured from the first one
-      double gain = hBuy ? mkt - h_firstPrice[sd] : h_firstPrice[sd] - mkt;
+      //--- unified trailing stop for every hedge order, measured from their AVERAGE price,
+      //    so the stop always closes the hedge orders with a net profit
+      double havg = (h_lots[sd] > 0) ? h_sumLP[sd] / h_lots[sd] : h_firstPrice[sd];
+      double gain = hBuy ? mkt - havg : havg - mkt;
       double hatr   = HedgeATR();
       double trStart = (HedgeTrailStartATR > 0 && hatr > 0)    ? hatr * HedgeTrailStartATR    : HedgeTrailStartPoints * g_scale * Point;
       double trDist  = (HedgeTrailDistanceATR > 0 && hatr > 0) ? hatr * HedgeTrailDistanceATR : HedgeTrailDistancePoints * g_scale * Point;
       if(gain < trStart) continue;
       double cand = NP(hBuy ? mkt - trDist : mkt + trDist);
+      if(hBuy ? cand <= havg + Point : cand >= havg - Point) continue;   // would not lock a profit yet
       if((hBuy ? mkt - cand : cand - mkt) < StopLvl() + Point) continue;
       for(int i = OrdersTotal() - 1; i >= 0; i--)
         {
@@ -1106,6 +1126,8 @@ void HandleClick(const string name)
    else if(name == pfx + "BtnPS") g_pause[SD_SELL] = !g_pause[SD_SELL];
    else if(name == pfx + "BtnCB") CloseSide(SD_BUY);
    else if(name == pfx + "BtnCS") CloseSide(SD_SELL);
+   else if(name == pfx + "BtnCH") { CloseHedge(SD_BUY); CloseHedge(SD_SELL); ScanHedge(); }
+   else if(name == pfx + "BtnCA") { CloseSide(-1); CloseHedge(SD_BUY); CloseHedge(SD_SELL); ScanHedge(); }
    else if(name == pfx + "BtnOB") SendMarket(OP_BUY,  g_pLot);
    else if(name == pfx + "BtnOS") SendMarket(OP_SELL, g_pLot);
    else if(name == pfx + "BtnNew")
@@ -1134,7 +1156,7 @@ void SyncEdits()
 void BuildPanel()
   {
    int x = PanelX, y = PanelY;
-   Rect(pfx + "Bg", x, y, CP_W, 410, CP_BG, clrWhite);
+   Rect(pfx + "Bg", x, y, CP_W, 450, CP_BG, clrWhite);
    Rect(pfx + "Hd", x, y, CP_W, 44, CP_BLUE, clrWhite);
    Lbl(pfx + "Title", "GBP Double Grid", x + 40, y + 8, clrWhite, 16);
    Lbl(pfx + "Time", "Time Terminal:", x + 8, y + 52,  CP_BLUE, 11);
@@ -1158,15 +1180,17 @@ void BuildPanel()
 
    Btn(pfx + "BtnCB",  "Close Buy",  x + 8,   y + 326, 112, 34, CP_PURPLE);
    Btn(pfx + "BtnCS",  "Close Sell", x + 126, y + 326, 112, 34, CP_PURPLE);
-   Btn(pfx + "BtnNew", "New Series", x + 8,   y + 366, 230, 36, CP_GREEN);
+   Btn(pfx + "BtnCH",  "Close Hedge", x + 8,  y + 366, 112, 34, CP_PURPLE);
+   Btn(pfx + "BtnCA",  "Close All",  x + 126, y + 366, 112, 34, CP_RED);
+   Btn(pfx + "BtnNew", "New Series", x + 8,   y + 406, 230, 36, CP_GREEN);
 
-   Btn(pfx + "BtnOB", "Open Buy",  x,       y + 420, 90, 30, CP_PURPLE);
-   Edt(pfx + "EdLot", "0.01",      x + 92,  y + 420, 62, 30);
-   Btn(pfx + "BtnOS", "Open Sell", x + 156, y + 420, 90, 30, CP_PURPLE);
-   Lbl(pfx + "Stat", " ", x, y + 456, clrSilver, 8);
+   Btn(pfx + "BtnOB", "Open Buy",  x,       y + 460, 90, 30, CP_PURPLE);
+   Edt(pfx + "EdLot", "0.01",      x + 92,  y + 460, 62, 30);
+   Btn(pfx + "BtnOS", "Open Sell", x + 156, y + 460, 90, 30, CP_PURPLE);
+   Lbl(pfx + "Stat", " ", x, y + 496, clrSilver, 8);
    if(ShowAccountInfo)
      {
-      int iy = y + 474;
+      int iy = y + 514;
       Rect(pfx + "Bg2", x, iy, CP_W, 140, CP_BG, clrWhite);
       string caps[6] = {"Balance:", "Equity:", "Drawdown:", "Today:", "This week:", "This month:"};
       for(int i = 0; i < 6; i++)
