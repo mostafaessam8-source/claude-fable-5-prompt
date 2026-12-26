@@ -94,11 +94,14 @@ input double          HedgeReentryATR      = 0.5;         // After a trailing ex
 input int             HedgeMaxReentries    = 5;           // Maximum such re-entries per basket
 input int             HedgeTrailStartPoints = 150;        // Profit that starts the trailing stop (points)
 input int             HedgeTrailDistancePoints = 150;     // Trailing distance (points)
+input bool            EnableHedgeUnwind    = true;        // Pay off the basket's first order with part of the hedge profit
+input double          HedgeUnwindProfitPercent = 10.0;    // Hedge profit closed = loss of that order + this %
+input int             HedgeUnwindMinOrders = 2;           // Only while the basket has at least this many orders
 input bool            CloseBasketOnHedgeTrail = true;     // Hedge leaves by its trailing stop: close its basket with it
-input bool            PauseBasketWhileHedged = true;      // No new basket orders while its hedge is open
+input bool            PauseBasketWhileHedged = false;      // No new basket orders while its hedge is open
 input double          HedgeMaxLotPercent   = 100.0;       // All hedge orders together: at most this % of the basket's lots
 input double          HedgeAddLotFactor    = 1.0;         // Each added hedge order is this x the one before (1 = same lot)
-input bool            HedgeNoAddAfterTrail = true;        // No more hedge orders once the trailing stop has started
+input bool            HedgeNoAddAfterTrail = false;        // No more hedge orders once the trailing stop has started
 input int             HedgeAddStepPoints   = 300;         // Reversal continues: add a hedge order every this many points
 input int             HedgeMaxOrders       = 3;           // Maximum hedge orders
 input bool            HedgeCloseOnDDReduction = true;     // Close the hedge with first + last order, only if all three net a profit
@@ -406,6 +409,32 @@ bool ClosePosition(int ticket)
   }
 
 // closes every position of a direction (-1 = both); true when none is left
+// close part of a position (the whole of it when the rest would be below the minimum lot)
+bool ClosePartial(int ticket, double lots)
+  {
+   if(!OrderSelect(ticket, SELECT_BY_TICKET) || OrderCloseTime() != 0) return false;
+   double step = MarketInfo(Symbol(), MODE_LOTSTEP), minL = MarketInfo(Symbol(), MODE_MINLOT);
+   if(step <= 0) step = 0.01;
+   if(minL <= 0) minL = step;
+   double all = OrderLots();
+   lots = MathCeil(lots / step - 0.0000001) * step;
+   if(lots < minL) lots = minL;
+   if(lots >= all - 0.0000001 || all - lots < minL - 0.0000001) return ClosePosition(ticket);
+   lots = NormalizeDouble(lots, 2);
+   for(int attempt = 0; attempt < MathMax(1, MaxRetries) + 2; attempt++)
+     {
+      if(!OrderSelect(ticket, SELECT_BY_TICKET)) return false;
+      if(!TradeReady()) { Sleep(300); continue; }
+      ResetLastError();
+      if(OrderClose(ticket, lots, NP(OrderType() == OP_BUY ? Bid : Ask), Slippage, clrWhite)) return true;
+      int err = GetLastError();
+      LogError("Partial close #" + IntegerToString(ticket), err);
+      if(!Retryable(err)) break;
+      Sleep(300);
+     }
+   return false;
+  }
+
 bool CloseSide(int side)
   {
    bool all = true;
@@ -623,6 +652,62 @@ bool ReversalAgainst(int sd)
    return (sd == SD_BUY) ? (c < fast) : (c > fast);
   }
 
+// Hedge unwind: when the hedge has earned the loss of the basket's first (furthest)
+// order plus a margin, exactly that much hedge profit is closed - oldest hedge orders
+// first, the last one in part - together with that basket order. The basket loses its
+// worst order at no cost to the balance and the rest of the hedge keeps working.
+bool UnwindHedge(int sd)
+  {
+   if(!EnableHedgeUnwind || h_cnt[sd] == 0 || g_cnt[sd] < MathMax(HedgeUnwindMinOrders, 1)) return false;
+   if(g_firstTicket[sd] == 0 || g_firstPnl[sd] >= 0) return false;
+   double target = -g_firstPnl[sd] * (1.0 + MathMax(HedgeUnwindProfitPercent, 0) / 100.0);
+   if(h_pnl[sd] < target) return false;
+   int hType = 1 - sd;
+   //--- profitable hedge orders, oldest first
+   int      tk[];
+   datetime tm[];
+   double   pf[], lt[];
+   int n = 0;
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+     {
+      if(!OrderSelect(i, SELECT_BY_POS, MODE_TRADES) || !IsHedge() || OrderType() != hType) continue;
+      double pr = OrderProfit() + OrderSwap() + OrderCommission();
+      if(pr <= 0) continue;
+      ArrayResize(tk, n + 1); ArrayResize(tm, n + 1); ArrayResize(pf, n + 1); ArrayResize(lt, n + 1);
+      tk[n] = OrderTicket(); tm[n] = OrderOpenTime(); pf[n] = pr; lt[n] = OrderLots();
+      n++;
+     }
+   double sum = 0;
+   for(int a = 0; a < n; a++) sum += pf[a];
+   if(sum < target) return false;                 // the profit sits in orders that cannot cover it alone
+   for(int a = 0; a < n - 1; a++)
+      for(int b = a + 1; b < n; b++)
+         if(tm[b] < tm[a])
+           {
+            int t1 = tk[a]; tk[a] = tk[b]; tk[b] = t1;
+            datetime t2 = tm[a]; tm[a] = tm[b]; tm[b] = t2;
+            double t3 = pf[a]; pf[a] = pf[b]; pf[b] = t3;
+            double t4 = lt[a]; lt[a] = lt[b]; lt[b] = t4;
+           }
+   Print("GBP Double Grid EA | hedge unwind ", (sd == SD_BUY ? "BUY" : "SELL"), ": first order #", g_firstTicket[sd], " (",
+         DoubleToString(g_firstPnl[sd], 2), ") paid by ", DoubleToString(target, 2), " of hedge profit (hedge has ", DoubleToString(h_pnl[sd], 2), ")");
+   //--- the profit first, so a failed close never leaves a realised loss alone
+   double got = 0;
+   for(int a = 0; a < n && got < target - 0.005; a++)
+     {
+      double need = target - got;
+      bool ok;
+      if(pf[a] <= need) { ok = ClosePosition(tk[a]); if(ok) got += pf[a]; }
+      else              { ok = ClosePartial(tk[a], lt[a] * need / pf[a]); if(ok) got = target; }
+      if(!ok) break;
+     }
+   if(got >= target - 0.005) ClosePosition(g_firstTicket[sd]);
+   Scan();
+   ScanHedge();
+   if(h_cnt[sd] == 0) g_hTrailed[sd] = false;     // used up, not a trailing exit
+   return true;
+  }
+
 void ManageHedge()
   {
    ScanHedge();
@@ -712,6 +797,9 @@ void ManageHedge()
          ScanHedge();
          continue;
         }
+
+      //--- part of the hedge profit pays off the basket's first order
+      if(UnwindHedge(sd) && (h_cnt[sd] == 0 || g_cnt[sd] == 0)) continue;
 
       //--- reversal continues: reinforce the hedge with the same lot, on the unified stop
       //    Smaller every time, never more in total than the set share of the basket (the
