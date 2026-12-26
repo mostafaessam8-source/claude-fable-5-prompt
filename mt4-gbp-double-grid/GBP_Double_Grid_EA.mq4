@@ -82,6 +82,7 @@ input double          DDReductionProfitPercent = 10.0;    // Net profit kept, as
 input string          _m2e = "===== REVERSAL HEDGE =====";
 input bool            EnableHedge          = true;        // Open an opposite order when a large basket is caught by a reversal
 input int             HedgeFromOrders      = 4;           // Basket size that allows the hedge
+input double          HedgeDrawdownPercent = 10.0;        // Also hedge when the basket loss reaches this % of balance (0 = off)
 input double          HedgeLotPercent      = 50.0;        // Hedge lot as % of the basket's total lots
 input int             HedgeStopLossPoints  = 300;         // Initial stop loss of the hedge (points, 0 = none)
 input int             HedgeTrailStartPoints = 150;        // Profit that starts the trailing stop (points)
@@ -574,8 +575,15 @@ void ManageHedge()
       //--- first hedge order
       if(h_cnt[sd] == 0)
         {
-         if(g_cnt[sd] < HedgeFromOrders || g_cnt[sd] <= g_hedgeAtCnt[sd]) continue;   // once per basket size
-         if(g_pnl[sd] >= 0 || !ReversalAgainst(sd) || !SpreadOK()) continue;
+         if(g_cnt[sd] <= g_hedgeAtCnt[sd]) continue;   // once per basket size
+         if(g_pnl[sd] >= 0 || !SpreadOK()) continue;
+         // trigger 1: large basket caught by a reversal
+         bool byCount = (g_cnt[sd] >= HedgeFromOrders && ReversalAgainst(sd));
+         // trigger 2: the floating loss of the basket is a set share of the balance
+         double ddPct = (AccountBalance() > 0) ? -g_pnl[sd] / AccountBalance() * 100.0 : 0;
+         bool byDD = (HedgeDrawdownPercent > 0 && ddPct >= HedgeDrawdownPercent);
+         if(!byCount && !byDD) continue;
+         Print("GBP Double Grid EA | hedge trigger: ", (byDD ? StringFormat("drawdown %.1f%%", ddPct) : "order count + reversal"));
          double lot = g_lots[sd] * HedgeLotPercent / 100.0;
          double open = hBuy ? Ask : Bid;
          double sl = 0;
